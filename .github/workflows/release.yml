@@ -1,0 +1,60 @@
+name: Publish Folder Sync release
+
+on:
+  workflow_run:
+    workflows: ["Build Windows installer"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish Windows installer release
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installer from the successful Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Verify installer artifact
+        id: installer
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          if (( ${#files[@]} != 1 )); then
+            echo "Expected exactly one NSIS installer, found ${#files[@]}."
+            exit 1
+          fi
+          echo "path=${files[0]}" >> "$GITHUB_OUTPUT"
+          echo "Verified installer: ${files[0]}"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v1.0.0
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+          ASSET_PATH: ${{ steps.installer.outputs.path }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" "$ASSET_PATH" \
+            --repo "$REPOSITORY" \
+            --target "$TARGET_SHA" \
+            --title "Folder Sync v1.0.0" \
+            --notes "Folder Sync for Windows 10/11. Includes One-way Update and Two-way Update modes, compact interface, configurable automatic interval, SHA-256 verification, Windows sign-in startup option, and system-tray support.
+
+Two-way mode uses a local SHA-256 baseline. Concurrent changes and one-sided deletions are reported as conflicts; files are not silently overwritten or deleted. See the repository README for operating and safety notes."
