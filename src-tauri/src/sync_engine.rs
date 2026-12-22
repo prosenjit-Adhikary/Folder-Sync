@@ -59,8 +59,8 @@ fn absolute_lexical(p:&Path)->io::Result<PathBuf>{
 fn path_key(p:&Path)->String{
     let s=p.to_string_lossy().replace('/',"\\");
     #[cfg(windows)]{
-        let comparable = if let Some(rest)=s.strip_prefix(r"\\?\UNC\\"){format!("\\\\{rest}")}
-            else if let Some(rest)=s.strip_prefix(r"\\?\\"){rest.to_string()}
+        let comparable = if let Some(rest)=s.strip_prefix(r"\\?\UNC\"){format!("\\\\{rest}")}
+            else if let Some(rest)=s.strip_prefix(r"\\?\"){rest.to_string()}
             else{s};
         comparable.trim_end_matches('\\').to_lowercase()
     }
