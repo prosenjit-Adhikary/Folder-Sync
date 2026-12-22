@@ -58,7 +58,12 @@ fn absolute_lexical(p:&Path)->io::Result<PathBuf>{
 }
 fn path_key(p:&Path)->String{
     let s=p.to_string_lossy().replace('/',"\\");
-    #[cfg(windows)]{s.trim_end_matches('\\').to_lowercase()}
+    #[cfg(windows)]{
+        let comparable = if let Some(rest)=s.strip_prefix(r"\\?\UNC\\"){format!("\\\\{rest}")}
+            else if let Some(rest)=s.strip_prefix(r"\\?\\"){rest.to_string()}
+            else{s};
+        comparable.trim_end_matches('\\').to_lowercase()
+    }
     #[cfg(not(windows))]{s}
 }
 fn overlaps(a:&Path,b:&Path)->bool{
@@ -163,7 +168,7 @@ fn copy_to_temp(src:&Path,temp:&Path)->io::Result<()>{
     if before.len()!=after.len()||before.modified().ok()!=after.modified().ok(){
         return Err(io::Error::new(io::ErrorKind::Other,"Source changed while copying; next scan will retry"));
     }
-    if let Ok(t)=before.modified(){let mut times=FileTimes::new();times.set_modified(t);output.set_times(times)?;}
+    if let Ok(t)=before.modified(){let times=FileTimes::new().set_modified(t);output.set_times(times)?;}
     output.sync_all()?;Ok(())
 }
 
