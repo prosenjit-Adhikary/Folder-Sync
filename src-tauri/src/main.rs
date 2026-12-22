@@ -124,7 +124,7 @@ fn main() {
             let mut pixels = Vec::with_capacity(16 * 16 * 4);
             for y in 0..16 {
                 for x in 0..16 {
-                    let inside = (x >= 3 && x <= 12 && y >= 3 && y <= 12);
+                    let inside = x >= 3 && x <= 12 && y >= 3 && y <= 12;
                     let (r, g, b, a) = if inside { (78, 205, 184, 255) } else { (20, 30, 45, 255) };
                     pixels.extend_from_slice(&[r, g, b, a]);
                 }
