@@ -123,7 +123,9 @@ pub fn run_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
             Err(e)=>{log(log_file,&mut s,format!("ERROR CHECK {}: {e}",rel.display()));s.errors+=1;}
         }
     }
-    log(log_file,&mut s,format!("DONE copied={} skipped={} errors={}",s.copied,s.skipped,s.errors));s
+    let done_message=format!("DONE copied={} skipped={} errors={}",s.copied,s.skipped,s.errors);
+    log(log_file,&mut s,done_message);
+    s
 }
 fn needs_sync(src:&Path,dst:&Path,hash:bool)->io::Result<bool>{
     let dm=match fs::symlink_metadata(dst){
