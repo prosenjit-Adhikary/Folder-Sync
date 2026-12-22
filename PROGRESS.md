@@ -2,28 +2,42 @@
 
 Updated: 2026-12-22 (UTC)
 
-- [x] Confirm GitHub repository and feature branch.
-- [x] Keep source, progress and recovery notes in GitHub.
-- [x] Upload Rust + Tauri application source and frontend.
-- [x] Add Windows GitHub Actions workflow triggered by feature-branch pushes.
-- [x] Frontend dependency installation and Vite production build passed in run #2.
-- [ ] Confirm Rust unit tests pass in run #2.
-- [ ] Confirm Windows NSIS installer build and artifact upload.
-- [ ] Fix any CI errors; re-run until green.
-- [ ] Open PR to main after verified green CI and installer artifact.
+## Verified checkpoint
 
-Repository: https://github.com/prosenjit-Adhikary/Folder-Sync
-Working branch: feature/windows-folder-sync
-Current CI run: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51046401934
-Latest observed CI state: Rust tests running; installer build pending.
+- Repository: https://github.com/prosenjit-Adhikary/Folder-Sync
+- Working branch: `feature/windows-folder-sync`
+- Verified application code commit: `9a8b98a7d3dd9b2d6dee34f4438ac2adbc660561`
+- Successful Windows CI run #10: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51050511931
+- CI result: all steps passed (frontend build, Rust tests, Windows NSIS build, artifact upload).
+- Rust unit tests: 3 passed, 0 failed.
+- Artifact: `Folder-Sync-Windows-Installer`
+- Artifact ID: `17543093307`
+- Artifact size: 2,077,849 bytes.
+- SHA-256: `66392d91895a451fba2b740735fd6f4ffe4d5e6916031eab8703ceb258311f74`
+- Artifact expires: 2027-01-21 12:00:47 UTC (GitHub Actions retention).
+
+## Fixes completed
+
+- [x] Add a valid Windows application icon at `src-tauri/icons/icon.ico` and explicitly reference it from Tauri bundle configuration.
+- [x] Resolve Rust E0502 borrow errors by formatting the sync summary before borrowing the summary mutably for logging.
+- [x] Fix Windows nested-folder validation when canonical and lexical paths differ (including 8.3 short names): canonicalize the nearest existing destination ancestor and append the missing path components.
+- [x] Apply source modified time to the temporary copy using the returned `FileTimes` value.
+- [x] Verify frontend build and all three Rust unit tests on the Windows MSVC runner.
+- [x] Build and upload the NSIS installer successfully.
+
+## Remaining real-machine verification
+
+- [ ] Install the generated NSIS installer on a supported Windows machine and launch the application.
+- [ ] Smoke-test one-way copy/update to a local destination and to a real UNC share (for example, `\\ServerName\SharedFolder`).
+- [ ] Verify retry behavior when the share is unavailable and when permissions are denied.
+- [ ] Verify tray behavior, close-to-tray, exit, and Windows startup setting.
+- [ ] Exercise replacement/rollback failure paths on a real SMB server before describing the app as production-ready.
 
 ## Resume protocol
-1. Read PROGRESS.md and RESUME.md from GitHub.
-2. Fetch the latest feature/windows-folder-sync head; do not assume a stale SHA.
-3. Inspect latest Actions run and failed job logs.
-4. Fix failures in a new commit on this same branch.
-5. Confirm Rust tests, Windows NSIS build and artifact upload all pass.
-6. Only then open a PR to main and update these notes.
 
-## Product safety
-One-way update only. Never delete destination-only files. Source symlinks are skipped; destination symlinks are rejected. Source/destination equality or nesting is rejected. Copy through a temp file, attempt safe Windows replacement and rollback where possible. Do not claim the installer is ready until CI is green and its artifact is listed.
+1. Read this file and `RESUME.md`.
+2. Fetch the latest `feature/windows-folder-sync` head from GitHub; never assume a stale SHA.
+3. Inspect the latest Actions run and logs before editing.
+4. Keep source and fixes on the feature branch; do not push directly to `main`.
+5. Re-run the Windows workflow after code changes and verify the installer artifact.
+6. Do not claim runtime/UNC behavior is proven by CI alone.
