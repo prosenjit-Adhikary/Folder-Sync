@@ -41,11 +41,10 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
     let running = Arc::clone(&state.auto_running);
     let latest_config = Arc::clone(&state.latest_config);
     let sync_gate = Arc::clone(&state.sync_gate);
-    let interval = config.interval_secs.clamp(10, 86_400);
-
     thread::spawn(move || {
         while running.load(Ordering::SeqCst) {
             let current = latest_config.lock().ok().and_then(|value| value.clone());
+            let interval = current.as_ref().map(|value| value.interval_secs).unwrap_or(60).clamp(10, 86_400);
             if let Some(current_config) = current {
                 match sync_gate.try_lock() {
                     Ok(_guard) => {
