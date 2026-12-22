@@ -1,6 +1,6 @@
 # Folder Sync
 
-Windows desktop folder synchronization built with Rust + Tauri v2. The application header says **Made by Prosenjit Adhikary**.
+Windows desktop folder synchronization built with Rust + Tauri v2. The application **Made by Prosenjit Adhikary**.
 
 ## Download
 
