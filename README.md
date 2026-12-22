@@ -1,6 +1,10 @@
 # Folder Sync
 
-Windows desktop folder synchronization built with Rust + Tauri v2.
+Windows desktop folder synchronization built with Rust + Tauri v2. The application header says **Made by Prosenjit Adhikary**.
+
+## Download
+
+**Folder Sync v1.0.0 is released.** Download the Windows 10/11 64-bit installer from the [GitHub Release page](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.0.0), or download [Folder.Sync_1.0.0_x64-setup.exe](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.0.0/Folder.Sync_1.0.0_x64-setup.exe) directly.
 
 ## Sync modes
 
