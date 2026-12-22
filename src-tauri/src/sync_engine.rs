@@ -56,6 +56,27 @@ fn absolute_lexical(p:&Path)->io::Result<PathBuf>{
     let p=if p.is_absolute(){p.to_path_buf()}else{std::env::current_dir()?.join(p)};
     let mut out=PathBuf::new();for c in p.components(){match c{Component::CurDir=>{},Component::ParentDir=>{out.pop();},other=>out.push(other.as_os_str())}}Ok(out)
 }
+fn canonicalize_with_missing_tail(path:&Path)->io::Result<PathBuf>{
+    let lexical=absolute_lexical(path)?;
+    if let Ok(canonical)=fs::canonicalize(&lexical){return Ok(canonical);}
+    let mut ancestor=lexical.as_path();
+    let mut missing=Vec::new();
+    loop{
+        match fs::canonicalize(ancestor){
+            Ok(mut resolved)=>{
+                for component in missing.iter().rev(){resolved.push(component);}
+                return Ok(resolved);
+            },
+            Err(e) if e.kind()==io::ErrorKind::NotFound=>{
+                let Some(name)=ancestor.file_name() else{return Ok(lexical);};
+                missing.push(name.to_os_string());
+                let Some(parent)=ancestor.parent() else{return Ok(lexical);};
+                ancestor=parent;
+            },
+            Err(_)=>return Ok(lexical),
+        }
+    }
+}
 fn path_key(p:&Path)->String{
     let s=p.to_string_lossy().replace('/',"\\");
     #[cfg(windows)]{
@@ -79,7 +100,7 @@ pub fn validate(c:&SyncConfig)->Result<(PathBuf,PathBuf),String>{
     let src=fs::canonicalize(c.source.trim()).map_err(|e|format!("Source folder unavailable: {e}"))?;
     if !src.is_dir(){return Err("Source path is not a directory.".into());}
     let input=PathBuf::from(c.destination.trim());
-    let dst=if input.exists(){fs::canonicalize(&input).map_err(|e|e.to_string())?}else{absolute_lexical(&input).map_err(|e|e.to_string())?};
+    let dst=canonicalize_with_missing_tail(&input).map_err(|e|e.to_string())?;
     if overlaps(&src,&dst){return Err("Source and destination cannot be the same or nested folders.".into());}
     Ok((src,dst))
 }
@@ -189,7 +210,7 @@ mod tests{
     }
     #[test]fn rejects_nested_folders(){
         let t=Temp::new();let a=t.0.join("src");fs::create_dir_all(&a).unwrap();
-        let src=fs::canonicalize(&a).unwrap();let dst=absolute_lexical(&a.join("inside")).unwrap();
+        let src=fs::canonicalize(&a).unwrap();let dst=canonicalize_with_missing_tail(&a.join("inside")).unwrap();
         assert!(overlaps(&src,&dst),"source={} (key={}) destination={} (key={})",src.display(),path_key(&src),dst.display(),path_key(&dst));
         assert!(validate(&cfg(&a,&a.join("inside"))).is_err());
     }
