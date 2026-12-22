@@ -13,7 +13,7 @@ Released version: v1.0.0
 - App build commit: d9a5ecf21bb2d555d263ba34a890274411643087
 - PR #1 merged: 53d517faf2df74e41a5bf94e6db86ed6cd964e4d
 - Release workflow maintenance commit: 0d13f8c4605be12638f863dbc9c44912b1ebacda (workflow-only; no app source change).
-- Latest main documentation checkpoint: 1c59b83e5bbdc4671d6af53cca933b15917f9d8b (README/PROGRESS/RESUME only).
+- README, PROGRESS and RESUME were refreshed after publication; fetch the latest main head before continuing.
 - Windows build run #36: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315586 (success).
 - Release workflow run #5: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315852 (success).
 - Five Rust tests passed, frontend build passed, NSIS installer build/upload passed; final Windows job log had no compiler warnings or errors.
