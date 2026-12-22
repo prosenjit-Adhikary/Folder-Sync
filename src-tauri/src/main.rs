@@ -1,0 +1,208 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod sync_engine;
+mod win_replace;
+
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::{thread, time::Duration};
+use sync_engine::{SyncConfig, SyncSummary, run_sync, log_path, save_config as persist_config, load_config as read_config, validate};
+use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
+
+struct AppState {
+    auto_running: Arc<AtomicBool>,
+    sync_gate: Arc<Mutex<()>>,
+    latest_config: Arc<Mutex<Option<SyncConfig>>>,
+}
+
+#[tauri::command]
+fn manual_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
+    validate(&config)?;
+    {
+        let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
+        *latest = Some(config.clone());
+    }
+    let _guard = state.sync_gate.try_lock().map_err(|_| "A sync operation is already running.".to_string())?;
+    Ok(run_sync(&config, &log_path()))
+}
+
+#[tauri::command]
+fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: SyncConfig) -> Result<String, String> {
+    validate(&config)?;
+    {
+        let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
+        *latest = Some(config.clone());
+    }
+    if state.auto_running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Ok("Auto-sync is already running; settings have been updated.".into());
+    }
+
+    let running = Arc::clone(&state.auto_running);
+    let latest_config = Arc::clone(&state.latest_config);
+    let sync_gate = Arc::clone(&state.sync_gate);
+    let interval = config.interval_secs.clamp(10, 86_400);
+
+    thread::spawn(move || {
+        while running.load(Ordering::SeqCst) {
+            let current = latest_config.lock().ok().and_then(|value| value.clone());
+            if let Some(current_config) = current {
+                match sync_gate.try_lock() {
+                    Ok(_guard) => {
+                        let result = run_sync(&current_config, &log_path());
+                        let _ = app.emit("sync-update", result);
+                    }
+                    Err(_) => {
+                        let _ = app.emit("sync-log", "Automatic scan skipped because another sync is active.");
+                    }
+                }
+            }
+
+            for _ in 0..interval {
+                if !running.load(Ordering::SeqCst) { break; }
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("sync-log", "Automatic sync stopped.");
+    });
+
+    Ok("Auto-sync started. First scan is starting.".into())
+}
+
+#[tauri::command]
+fn stop_auto_sync(state: State<'_, AppState>) -> String {
+    state.auto_running.store(false, Ordering::SeqCst);
+    "Stop requested. An active file operation is allowed to finish safely.".into()
+}
+
+#[tauri::command]
+fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
+    if !(10..=86_400).contains(&config.interval_secs) {
+        return Err("Interval must be between 10 and 86400 seconds.".into());
+    }
+    persist_config(&config)?;
+    let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
+    *latest = Some(config);
+    Ok(())
+}
+
+#[tauri::command]
+fn load_config() -> Result<Option<SyncConfig>, String> {
+    read_config()
+}
+
+#[tauri::command]
+fn get_startup_enabled() -> bool {
+    win_replace::startup_enabled()
+}
+
+#[tauri::command]
+fn set_startup_enabled(enabled: bool) -> Result<(), String> {
+    win_replace::set_startup(enabled)
+}
+
+fn main() {
+    let auto_running = Arc::new(AtomicBool::new(false));
+    let sync_gate = Arc::new(Mutex::new(()));
+    let latest_config = Arc::new(Mutex::new(None));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState {
+            auto_running: Arc::clone(&auto_running),
+            sync_gate: Arc::clone(&sync_gate),
+            latest_config: Arc::clone(&latest_config),
+        })
+        .setup(move |app| {
+            let show_item = MenuItem::with_id(app, "show", "Open Folder Sync", true, None::<&str>)?;
+            let sync_item = MenuItem::with_id(app, "sync_now", "Sync Now", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &sync_item, &quit_item])?;
+
+            // Generate a small in-memory tray image so the project does not rely
+            // on machine-local icon files or an untracked binary asset.
+            let mut pixels = Vec::with_capacity(16 * 16 * 4);
+            for y in 0..16 {
+                for x in 0..16 {
+                    let inside = (x >= 3 && x <= 12 && y >= 3 && y <= 12);
+                    let (r, g, b, a) = if inside { (78, 205, 184, 255) } else { (20, 30, 45, 255) };
+                    pixels.extend_from_slice(&[r, g, b, a]);
+                }
+            }
+            let tray_image = tauri::image::Image::new_owned(pixels, 16, 16);
+
+            let running = Arc::clone(&auto_running);
+            let config = Arc::clone(&latest_config);
+            let gate = Arc::clone(&sync_gate);
+
+            TrayIconBuilder::new()
+                .icon(tray_image)
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |handle, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(window) = handle.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "sync_now" => {
+                        let current = config.lock().ok().and_then(|guard| guard.clone());
+                        if let Some(current_config) = current {
+                            let app_handle = handle.clone();
+                            let gate = Arc::clone(&gate);
+                            thread::spawn(move || {
+                                match gate.try_lock() {
+                                    Ok(_guard) => {
+                                        let result = run_sync(&current_config, &log_path());
+                                        let _ = app_handle.emit("sync-update", result);
+                                    }
+                                    Err(_) => { let _ = app_handle.emit("sync-log", "A sync operation is already running."); }
+                                }
+                            });
+                        } else {
+                            let _ = handle.emit("sync-log", "Choose folders in the window before using Sync Now.");
+                        }
+                    }
+                    "quit" => {
+                        running.store(false, Ordering::SeqCst);
+                        handle.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event {
+                        let app_handle = tray.app_handle();
+                        if let Some(window) = app_handle.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            manual_sync,
+            start_auto_sync,
+            stop_auto_sync,
+            save_config,
+            load_config,
+            get_startup_enabled,
+            set_startup_enabled
+        ])
+        .run(tauri::generate_context!())
+        .expect("Folder Sync failed");
+}
