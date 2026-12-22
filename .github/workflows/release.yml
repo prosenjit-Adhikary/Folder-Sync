@@ -85,6 +85,4 @@ jobs:
             --repo "$REPOSITORY" \
             --target "$TARGET_SHA" \
             --title "Folder Sync v1.0.0" \
-            --notes "Folder Sync for Windows 10/11. Includes One-way Update and Two-way Update modes, compact interface, configurable automatic interval, SHA-256 verification, Windows sign-in startup option, and system-tray support.
-
-Two-way mode uses a local SHA-256 baseline. Concurrent changes and one-sided deletions are reported as conflicts; files are not silently overwritten or deleted. See the repository README for operating and safety notes."
+            --notes "Folder Sync for Windows 10/11. Includes One-way Update and Two-way Update modes, a compact interface, configurable automatic interval, SHA-256 verification, Windows sign-in startup, and system-tray support. Two-way mode uses a local SHA-256 baseline; conflicting edits and one-sided deletions are reported without silently overwriting or deleting files."
