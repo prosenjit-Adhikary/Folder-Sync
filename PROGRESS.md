@@ -2,52 +2,70 @@
 
 Updated: 2026-12-22 (UTC)
 
-## Current implementation checkpoint
+## Released version
 
-- Repository: https://github.com/prosenjit-Adhikary/Folder-Sync
-- Working branch: feature/windows-folder-sync
-- Latest code commit at checkpoint: 109784a1f87c56f2f2dd7af8e0a3e367f08dd7d6
-- New feature work: one-way/two-way mode selection, SHA-256 baseline conflict detection, and compact 820px default window.
-- Latest Windows workflow run #22: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51057709194
-- CI status at checkpoint: running; do not claim new installer ready until the latest run succeeds and its artifact is verified.
-- The previously verified installer from run #10 is an older build and does not contain this feature work.
+- Product: Folder Sync v1.0.0
+- GitHub Release: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.0.0
+- Direct installer: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.0.0/Folder.Sync_1.0.0_x64-setup.exe
+- Release asset: Folder.Sync_1.0.0_x64-setup.exe
+- Release asset size: 2,133,888 bytes.
+- Release asset SHA-256: 8ba698a2b4b6ec7826b32ca6b0b725164a64a4df3c6158e28bb929a6a6b0f82c
+- Release tag target / application build commit: d9a5ecf21bb2d555d263ba34a890274411643087
+- Pull Request #1 merged into main: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/1
+- PR squash merge commit: 53d517faf2df74e41a5bf94e6db86ed6cd964e4d
+- Post-release workflow maintenance commit: 0d13f8c4605be12638f863dbc9c44912b1ebacda (workflow-only; no app source change).
 
-## Implemented changes
+## Final Windows verification
 
-- [x] Keep one-way behavior as the default for existing settings files.
-- [x] Add two-way update using a per-folder-pair SHA-256 baseline in %LOCALAPPDATA%\FolderSync\state.
-- [x] Propagate a one-sided edit in either direction; copy new files from either side.
-- [x] Report different concurrent edits as conflicts without overwriting either copy.
-- [x] Treat missing files after a baseline exists as deletion conflicts; do not propagate deletions.
-- [x] Add Rust tests for two-way propagation and non-destructive conflict handling.
-- [x] Reduce default window from 1000px to 820px and move interval, verification, startup and mode controls beside the folder fields.
-- [x] Make changes to the automatic interval apply while auto-sync is already running.
+- Main Windows CI run #36: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315586
+- Result: successful frontend build, Rust tests, NSIS installer build and artifact upload.
+- Rust tests: 5 passed, 0 failed.
+- Final Windows job log contains no compiler warnings and no compiler errors.
+- GitHub release automation run #5: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315852
+- Release workflow: successful; installer download, single-installer verification and GitHub Release publication all passed.
+- Actions artifact ID: 17548597536
+- Actions artifact archive size: 2,115,375 bytes.
+- Actions artifact archive SHA-256: da3922bc7dbe64c7b34355314b976e620ff0e1267fddac5ab2f6446ecac9db5f
+- Artifact expires: 2027-01-21 13:00:42 UTC.
 
-## Two-way mode safety/operating notes
+## Implemented features
 
-- Two-way mode always uses SHA-256 even if the optional verification checkbox was unchecked in a previously saved configuration; the checkbox is disabled in this mode.
+- [x] One-way Update: copy new and changed files from Source to Destination; never remove destination-only files.
+- [x] Two-way Update: copy new files in either direction; propagate a one-sided change using saved SHA-256 baseline.
+- [x] Conflict safety: concurrent different edits and one-sided deletion are reported; no side is silently overwritten and deletions are not propagated.
+- [x] Two-way history saved per folder pair under %LOCALAPPDATA%\FolderSync\state.
+- [x] Existing settings files default to One-way mode.
+- [x] Compact UI: 820px default window width, source/destination on the left and mode/interval/hash/startup options in the settings column.
+- [x] Header creator credit: “Made by Prosenjit Adhikary”.
+- [x] Warning cleanup: removed unnecessary parentheses in the tray icon pixel condition.
+- [x] Automatic interval uses the latest saved config on subsequent cycles.
+- [x] Windows NSIS installer and versioned GitHub Release published.
+
+## Two-way operating notes
+
+- Two-way mode always uses SHA-256 even if the optional one-way verification checkbox was previously unchecked.
 - Baseline history is local to the current Windows user and folder pair. Use one running Folder Sync instance for a given pair, hosted from one PC.
-- If history is missing or corrupt, the application fails closed for corrupt history; with no history, same-path files with different contents are reported as conflicts rather than overwritten.
-- Deletions are not synchronized. A one-sided deletion is reported as a conflict and the remaining file is preserved. If both copies are absent, the history entry is cleared.
-- CI success will verify compile/tests/packaging, not real SMB durability or real-machine behavior.
+- If history is corrupt, the app fails closed. If history is absent, same-path files with different contents are conflicts rather than being guessed/overwritten.
+- A one-sided deletion is reported as a conflict; the surviving copy is preserved. If both copies are absent, the baseline entry is cleared.
+- Deletions are never synchronized.
 
-## Remaining verification
+## Remaining real-machine verification
 
-- [ ] Confirm latest Windows CI run is green, including all five Rust unit tests and NSIS packaging.
-- [ ] Download and install the new artifact on Windows 10/11.
-- [ ] Smoke-test one-way copy/update to local and UNC destinations.
-- [ ] Smoke-test two-way new-file propagation and changes made on either side.
-- [ ] Confirm simultaneous conflicting edits preserve both copies and are clearly logged.
-- [ ] Confirm one-sided deletion is reported without deleting the surviving copy.
-- [ ] Verify tray behavior, close-to-tray, startup registration, offline-share retry and access-denied behavior.
+CI and installer publication are verified, but a real Windows installation and real SMB/UNC test have not been performed in this session.
+
+- [ ] Install the released installer on Windows 10/11 and launch the app.
+- [ ] Smoke-test one-way copy/update to a local destination and a real UNC share.
+- [ ] Smoke-test two-way new-file propagation and edits made on either side.
+- [ ] Verify simultaneous conflicting edits preserve both copies and are clearly logged.
+- [ ] Verify one-sided deletion is reported without deleting the surviving copy.
+- [ ] Verify tray behavior, close-to-tray, Windows startup registration, offline-share retry and access-denied behavior.
 - [ ] Exercise replacement/rollback failure paths on a real SMB server before describing the app as production-ready.
 
 ## Resume protocol
 
 1. Read this file and RESUME.md.
-2. Fetch the latest feature/windows-folder-sync head from GitHub; never assume a stale SHA.
-3. Inspect the latest Actions run and full failure logs before editing.
-4. Keep source and fixes on the feature branch; do not push directly to main.
-5. Re-run the Windows workflow after code changes and verify the new installer artifact.
-6. Keep the two-way mode's non-overwrite and no-delete safeguards intact.
-7. Do not claim runtime/UNC behavior is proven by CI alone.
+2. Fetch the latest main head from GitHub before making changes.
+3. For any app-source change, increment the app version and update the release tag/workflow deliberately; do not overwrite v1.0.0.
+4. Keep the two-way mode's non-overwrite and no-delete safeguards intact.
+5. Validate new code using Windows CI and publish a versioned installer only after build and tests succeed.
+6. Distinguish CI success, installer publication and real-machine runtime verification.
