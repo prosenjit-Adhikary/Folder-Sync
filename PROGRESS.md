@@ -14,6 +14,7 @@ Updated: 2026-12-22 (UTC)
 - Pull Request #1 merged into main: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/1
 - PR squash merge commit: 53d517faf2df74e41a5bf94e6db86ed6cd964e4d
 - Post-release workflow maintenance commit: 0d13f8c4605be12638f863dbc9c44912b1ebacda (workflow-only; no app source change).
+- Latest main documentation checkpoint commit: 1c59b83e5bbdc4671d6af53cca933b15917f9d8b (README/PROGRESS/RESUME only).
 
 ## Final Windows verification
 
