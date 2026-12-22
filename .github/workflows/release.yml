@@ -5,6 +5,7 @@ on:
     branches: [main]
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -12,19 +13,38 @@ jobs:
     name: Publish Windows installer release
     runs-on: ubuntu-latest
     steps:
-      - name: Verify successful Windows build for this commit
+      - name: Wait for the Windows installer workflow
+        id: build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           TARGET_SHA: ${{ github.sha }}
         shell: bash
         run: |
-          response=$(gh api "repos/$REPOSITORY/commits/$TARGET_SHA/check-runs")
-          conclusion=$(jq -r '[.check_runs[] | select(.name == "Test and build Windows NSIS installer") | .conclusion] | if length == 0 then "missing" elif all(. == "success") then "success" else "not-success" end' <<< "$response")
-          if [[ "$conclusion" != "success" ]]; then
-            echo "The Windows installer CI is not fully successful for $TARGET_SHA ($conclusion)."
-            exit 1
-          fi
+          for attempt in {1..60}; do
+            runs=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=50")
+            build=$(jq -c '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | sort_by(.run_number) | last // empty' <<< "$runs")
+            if [[ -z "$build" ]]; then
+              echo "Windows build run not visible yet ($attempt/60)."
+              sleep 15
+              continue
+            fi
+            status=$(jq -r '.status' <<< "$build")
+            conclusion=$(jq -r '.conclusion // ""' <<< "$build")
+            run_id=$(jq -r '.id' <<< "$build")
+            echo "Windows build run $run_id: $status / $conclusion"
+            if [[ "$status" == "completed" && "$conclusion" == "success" ]]; then
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$status" == "completed" && "$conclusion" != "success" ]]; then
+              echo "Windows installer workflow concluded: $conclusion"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for the Windows installer workflow."
+          exit 1
 
       - name: Download Windows installer artifact
         uses: actions/download-artifact@v4
@@ -33,7 +53,7 @@ jobs:
           path: release-assets
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ steps.build.outputs.run_id }}
 
       - name: Verify installer artifact
         id: installer
