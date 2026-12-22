@@ -1,29 +1,39 @@
 name: Publish Folder Sync release
 
 on:
-  workflow_run:
-    workflows: ["Build Windows installer"]
-    types: [completed]
+  push:
     branches: [main]
 
 permissions:
-  actions: read
   contents: write
 
 jobs:
   publish:
     name: Publish Windows installer release
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Download installer from the successful Windows build
+      - name: Verify successful Windows build for this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          response=$(gh api "repos/$REPOSITORY/commits/$TARGET_SHA/check-runs")
+          conclusion=$(jq -r '[.check_runs[] | select(.name == "Test and build Windows NSIS installer") | .conclusion] | if length == 0 then "missing" elif all(. == "success") then "success" else "not-success" end' <<< "$response")
+          if [[ "$conclusion" != "success" ]]; then
+            echo "The Windows installer CI is not fully successful for $TARGET_SHA ($conclusion)."
+            exit 1
+          fi
+
+      - name: Download Windows installer artifact
         uses: actions/download-artifact@v4
         with:
           name: Folder-Sync-Windows-Installer
           path: release-assets
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ github.run_id }}
 
       - name: Verify installer artifact
         id: installer
@@ -42,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v1.0.0
-          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+          TARGET_SHA: ${{ github.sha }}
           ASSET_PATH: ${{ steps.installer.outputs.path }}
           REPOSITORY: ${{ github.repository }}
         shell: bash
