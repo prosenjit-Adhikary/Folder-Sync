@@ -15,10 +15,10 @@
       {
         "label": "main",
         "title": "Folder Sync",
-        "width": 1000,
-        "height": 760,
-        "minWidth": 740,
-        "minHeight": 600,
+        "width": 820,
+        "height": 690,
+        "minWidth": 680,
+        "minHeight": 560,
         "resizable": true,
         "visible": true
       }
