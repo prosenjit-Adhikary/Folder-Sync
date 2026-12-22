@@ -187,6 +187,11 @@ mod tests{
         fs::write(a.join("file.txt"),b"updated").unwrap();let second=run_sync(&cfg(&a,&b),&t.0.join("log"));
         assert_eq!(second.copied,1);assert_eq!(fs::read(b.join("file.txt")).unwrap(),b"updated");assert!(b.join("keep.txt").exists());
     }
-    #[test]fn rejects_nested_folders(){let t=Temp::new();let a=t.0.join("src");fs::create_dir_all(&a).unwrap();assert!(validate(&cfg(&a,&a.join("inside"))).is_err());}
+    #[test]fn rejects_nested_folders(){
+        let t=Temp::new();let a=t.0.join("src");fs::create_dir_all(&a).unwrap();
+        let src=fs::canonicalize(&a).unwrap();let dst=absolute_lexical(&a.join("inside")).unwrap();
+        assert!(overlaps(&src,&dst),"source={} (key={}) destination={} (key={})",src.display(),path_key(&src),dst.display(),path_key(&dst));
+        assert!(validate(&cfg(&a,&a.join("inside"))).is_err());
+    }
     #[test]fn equal_hash_is_skipped(){let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();fs::write(a.join("f"),b"same").unwrap();fs::write(b.join("f"),b"same").unwrap();let r=run_sync(&cfg(&a,&b),&t.0.join("log"));assert_eq!(r.copied,0);assert_eq!(r.errors,0);}
 }
