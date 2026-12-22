@@ -1,0 +1,90 @@
+name: Publish Folder Sync release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish Windows installer release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for the Windows installer workflow
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          for attempt in {1..60}; do
+            runs=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=50")
+            build=$(jq -c '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | sort_by(.run_number) | last // empty' <<< "$runs")
+            if [[ -z "$build" ]]; then
+              echo "Windows build run not visible yet ($attempt/60)."
+              sleep 15
+              continue
+            fi
+            status=$(jq -r '.status' <<< "$build")
+            conclusion=$(jq -r '.conclusion // ""' <<< "$build")
+            run_id=$(jq -r '.id' <<< "$build")
+            echo "Windows build run $run_id: $status / $conclusion"
+            if [[ "$status" == "completed" && "$conclusion" == "success" ]]; then
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$status" == "completed" && "$conclusion" != "success" ]]; then
+              echo "Windows installer workflow concluded: $conclusion"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for the Windows installer workflow."
+          exit 1
+
+      - name: Download Windows installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.build.outputs.run_id }}
+
+      - name: Verify installer artifact
+        id: installer
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          if (( ${#files[@]} != 1 )); then
+            echo "Expected exactly one NSIS installer, found ${#files[@]}."
+            exit 1
+          fi
+          echo "path=${files[0]}" >> "$GITHUB_OUTPUT"
+          echo "Verified installer: ${files[0]}"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v1.0.0
+          TARGET_SHA: ${{ github.sha }}
+          ASSET_PATH: ${{ steps.installer.outputs.path }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" "$ASSET_PATH" \
+            --repo "$REPOSITORY" \
+            --target "$TARGET_SHA" \
+            --title "Folder Sync v1.0.0" \
+            --notes "Folder Sync for Windows 10/11. Includes One-way Update and Two-way Update modes, compact interface, configurable automatic interval, SHA-256 verification, Windows sign-in startup option, and system-tray support.
+
+Two-way mode uses a local SHA-256 baseline. Concurrent changes and one-sided deletions are reported as conflicts; files are not silently overwritten or deleted. See the repository README for operating and safety notes."

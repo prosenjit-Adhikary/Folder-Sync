@@ -2,31 +2,27 @@ name: Build Windows installer
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feature/**"
+    paths-ignore:
+      - "**/*.md"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build-windows:
+  windows:
+    name: Test and build Windows NSIS installer
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Extract application source archive
-        shell: pwsh
-        run: |
-          $destination = Join-Path $env:RUNNER_TEMP "Folder-Sync"
-          New-Item -ItemType Directory -Path $destination -Force | Out-Null
-          tar -xf "$env:GITHUB_WORKSPACE\Folder-Sync-source.tar.xz" -C "$destination"
-          if (-not (Test-Path (Join-Path $destination "src-tauri\Cargo.toml"))) {
-            throw "Source archive did not contain the expected Tauri project."
-          }
-          "FOLDER_SYNC_SOURCE=$destination" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -35,23 +31,26 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
       - name: Install frontend dependencies
-        working-directory: ${{ env.FOLDER_SYNC_SOURCE }}
         run: npm install
 
+      - name: Build frontend
+        run: npm run build
+
       - name: Run Rust tests
-        working-directory: ${{ env.FOLDER_SYNC_SOURCE }}\src-tauri
+        working-directory: src-tauri
         run: cargo test
 
-      - name: Build Windows NSIS installer
-        working-directory: ${{ env.FOLDER_SYNC_SOURCE }}
+      - name: Build Windows installer
         run: npm run tauri -- build --bundles nsis
 
-      - name: Upload installer
+      - name: Upload NSIS installer
         uses: actions/upload-artifact@v4
         with:
           name: Folder-Sync-Windows-Installer
-          path: ${{ env.FOLDER_SYNC_SOURCE }}/src-tauri/target/release/bundle/nsis/*.exe
+          path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
