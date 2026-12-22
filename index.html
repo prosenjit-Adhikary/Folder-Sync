@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827"><title>Folder Sync</title></head>
+<body><div id="app">
+<header class="topbar"><div class="brand"><div class="logo">⇄</div><div><h1>Folder Sync</h1><p>Reliable local and network folder updates</p></div></div><div id="statusPill" class="pill"><i></i><span id="statusText">Idle</span></div></header>
+<main>
+<section class="panel">
+<div class="heading"><div><h2>Synchronization</h2><p>Choose a source and destination folder.</p></div><span class="tag">ONE-WAY UPDATE</span></div>
+<label for="source">Source folder</label><div class="path"><input id="source" placeholder="C:\Users\You\Documents"><button id="browseSource" class="muted">Browse</button></div>
+<label for="destination">Destination folder <small>(local or \\Server\Share)</small></label><div class="path"><input id="destination" placeholder="\\ServerName\SharedFolder"><button id="browseDestination" class="muted">Browse</button></div>
+<div class="settings">
+<label class="setting"><span><b>Automatic interval</b><small>Repeat scan and update</small></span><span class="number"><input id="interval" type="number" min="10" max="86400" value="60"> sec</span></label>
+<label class="setting"><span><b>Verify file content</b><small>Compare SHA-256 hashes</small></span><input id="sha256" type="checkbox" checked></label>
+<label class="setting"><span><b>Run at Windows sign-in</b><small>Start when you log in</small></span><input id="startup" type="checkbox"></label>
+</div>
+<div class="actions"><button id="syncNow" class="primary">↻ Sync Now</button><button id="startAuto" class="success">Start Auto-Sync</button><button id="stopAuto" class="danger" disabled>Stop</button><button id="saveConfig" class="muted save">Save Settings</button></div>
+<p class="notice"><b>Safety:</b> New and changed files are copied. Destination-only files are never deleted. Source and destination must be separate.</p>
+</section>
+<section class="panel"><div class="heading"><div><h2>Activity</h2><p id="caption">Sync results and network status appear here.</p></div><button id="clearLogs" class="link">Clear view</button></div>
+<div class="stats"><div><span>Copied</span><b id="copied">0</b></div><div><span>Skipped</span><b id="skipped">0</b></div><div><span>Errors</span><b id="errors">0</b></div></div>
+<div id="logs" role="log" aria-live="polite"><p class="empty">Ready. Select folders, then choose Sync Now or Start Auto-Sync.</p></div></section>
+</main><footer><span>Folder Sync v1.0.0</span><span>Windows · Rust · Tauri</span></footer>
+</div><script type="module" src="/src/main.js"></script></body></html>
