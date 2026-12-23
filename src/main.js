@@ -135,6 +135,13 @@ $("startup").onchange = async event => {
     status("Startup update failed", "warning");
   }
 };
+$("toggleActivity").onclick = () => {
+  const content = $("activityContent");
+  content.hidden = !content.hidden;
+  $("toggleActivity").textContent = content.hidden ? "Show Activity" : "Hide Activity";
+  $("toggleActivity").setAttribute("aria-expanded", String(!content.hidden));
+};
+
 $("clearLogs").onclick = () => {
   $("logs").replaceChildren();
   const paragraph = document.createElement("p");
@@ -154,6 +161,8 @@ async function init() {
       $("interval").value = saved.interval_secs ?? 60;
     }
     $("startup").checked = await invoke("get_startup_enabled");
+    // Repair entries created by older versions with incorrectly escaped quotes.
+    if ($("startup").checked) await invoke("set_startup_enabled", { enabled: true });
     updateModeUi();
     log(["Application ready. Settings loaded."]);
   } catch (error) {
@@ -162,5 +171,18 @@ async function init() {
   }
   await listen("sync-update", event => summary(event.payload, "Automatic sync"));
   await listen("sync-log", event => log([event.payload]));
+  if (await invoke("is_startup_launch")) {
+    await invoke("hide_startup_window");
+    try {
+      const saved = await invoke("load_config");
+      if (saved) {
+        const message = await invoke("start_auto_sync", { config: saved });
+        autoRunning = true;
+        log([message]);
+        status("Auto-sync running", "running");
+        buttons();
+      } else { log(["No saved settings; configure folders first."]); }
+    } catch (error) { log(["Startup sync failed: " + error]); status("Startup sync failed", "warning"); }
+  }
 }
 init();
