@@ -92,6 +92,18 @@ fn load_config() -> Result<Option<SyncConfig>, String> {
 }
 
 #[tauri::command]
+fn is_startup_launch() -> bool {
+    std::env::args().any(|arg| arg == "--startup")
+}
+
+#[tauri::command]
+fn hide_startup_window(app: tauri::AppHandle) {
+    if is_startup_launch() {
+        if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
+    }
+}
+
+#[tauri::command]
 fn get_startup_enabled() -> bool {
     win_replace::startup_enabled()
 }
@@ -199,6 +211,8 @@ fn main() {
             stop_auto_sync,
             save_config,
             load_config,
+            is_startup_launch,
+            hide_startup_window,
             get_startup_enabled,
             set_startup_enabled
         ])
