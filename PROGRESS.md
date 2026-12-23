@@ -1,53 +1,40 @@
 # Folder Sync progress
 
-Updated: 2026-12-22 (UTC)
+Updated: 2026-12-23
 
-## Current implementation checkpoint
+## Current release checkpoint
 
 - Repository: https://github.com/prosenjit-Adhikary/Folder-Sync
 - Working branch: feature/windows-folder-sync
-- Latest code commit at checkpoint: 109784a1f87c56f2f2dd7af8e0a3e367f08dd7d6
-- New feature work: one-way/two-way mode selection, SHA-256 baseline conflict detection, and compact 820px default window.
-- Latest Windows workflow run #22: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51057709194
-- CI status at checkpoint: running; do not claim new installer ready until the latest run succeeds and its artifact is verified.
-- The previously verified installer from run #10 is an older build and does not contain this feature work.
+- Previous release: v1.1.0
+- Current work: v1.1.1 desktop/application icon correction.
+- v1.1.0's manually assembled ICO did not reliably deliver the intended transparent desktop shortcut icon.
+- Canonical icon source: `src-tauri/icon-source.svg`, transparent SVG artwork.
+- Windows CI now regenerates the full Tauri icon set with the official `tauri icon` command before packaging. This ensures the executable resource and NSIS-created desktop shortcut inherit the same alpha-transparent Windows ICO.
+- v1.1.1 must not be called released until Windows CI passes and the new installer is uploaded to the v1.1.1 GitHub Release.
 
-## Implemented changes
+## Included functionality
 
-- [x] Keep one-way behavior as the default for existing settings files.
-- [x] Add two-way update using a per-folder-pair SHA-256 baseline in %LOCALAPPDATA%\FolderSync\state.
-- [x] Propagate a one-sided edit in either direction; copy new files from either side.
-- [x] Report different concurrent edits as conflicts without overwriting either copy.
-- [x] Treat missing files after a baseline exists as deletion conflicts; do not propagate deletions.
-- [x] Add Rust tests for two-way propagation and non-destructive conflict handling.
-- [x] Reduce default window from 1000px to 820px and move interval, verification, startup and mode controls beside the folder fields.
-- [x] Make changes to the automatic interval apply while auto-sync is already running.
+- [x] One-way Update and Two-way Update modes.
+- [x] Two-way SHA-256 baseline, one-sided propagation, and non-destructive conflict reporting.
+- [x] Deletions are not propagated; one-sided deletion is reported as a conflict.
+- [x] Compact resizable window and collapsible Activity panel.
+- [x] Configurable automatic sync, Windows sign-in startup, system tray.
+- [x] Transparent source icon in SVG; Windows multi-resolution icon generation is performed during the release build.
 
-## Two-way mode safety/operating notes
+## Release verification
 
-- Two-way mode always uses SHA-256 even if the optional verification checkbox was unchecked in a previously saved configuration; the checkbox is disabled in this mode.
-- Baseline history is local to the current Windows user and folder pair. Use one running Folder Sync instance for a given pair, hosted from one PC.
-- If history is missing or corrupt, the application fails closed for corrupt history; with no history, same-path files with different contents are reported as conflicts rather than overwritten.
-- Deletions are not synchronized. A one-sided deletion is reported as a conflict and the remaining file is preserved. If both copies are absent, the history entry is cleared.
-- CI success will verify compile/tests/packaging, not real SMB durability or real-machine behavior.
-
-## Remaining verification
-
-- [ ] Confirm latest Windows CI run is green, including all five Rust unit tests and NSIS packaging.
-- [ ] Download and install the new artifact on Windows 10/11.
-- [ ] Smoke-test one-way copy/update to local and UNC destinations.
-- [ ] Smoke-test two-way new-file propagation and changes made on either side.
-- [ ] Confirm simultaneous conflicting edits preserve both copies and are clearly logged.
-- [ ] Confirm one-sided deletion is reported without deleting the surviving copy.
-- [ ] Verify tray behavior, close-to-tray, startup registration, offline-share retry and access-denied behavior.
-- [ ] Exercise replacement/rollback failure paths on a real SMB server before describing the app as production-ready.
+- [ ] Confirm icon-generation step succeeds on Windows CI.
+- [ ] Confirm Rust tests, frontend build, and NSIS installer build succeed on the exact release commit.
+- [ ] Confirm v1.1.1 installer asset is published.
+- [ ] Install v1.1.1 on Windows 10/11 and verify the desktop shortcut icon shows the transparent artwork (not an opaque square or stale icon).
+- [ ] Verify Windows icon cache refresh if replacing an existing v1.1.0 shortcut; remove the old shortcut and create a new one during installation or refresh Explorer's icon cache if Windows retains a cached image.
+- [ ] Real SMB/UNC durability and failure-path testing remain separate from CI and are not claimed complete.
 
 ## Resume protocol
 
-1. Read this file and RESUME.md.
-2. Fetch the latest feature/windows-folder-sync head from GitHub; never assume a stale SHA.
-3. Inspect the latest Actions run and full failure logs before editing.
-4. Keep source and fixes on the feature branch; do not push directly to main.
-5. Re-run the Windows workflow after code changes and verify the new installer artifact.
-6. Keep the two-way mode's non-overwrite and no-delete safeguards intact.
-7. Do not claim runtime/UNC behavior is proven by CI alone.
+1. Fetch the latest feature branch head before editing.
+2. Keep source and release fixes on feature/windows-folder-sync; do not push directly to main.
+3. Regenerate icons from the checked-in SVG during every Windows release build.
+4. Verify the exact commit's Windows CI and release asset before claiming release complete.
+5. Preserve two-way non-overwrite and no-delete safeguards.
