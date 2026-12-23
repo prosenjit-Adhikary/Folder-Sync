@@ -67,7 +67,7 @@ pub fn set_startup(enable:bool)->Result<(),String>{
     let (key,_)=hkcu.create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").map_err(|e|e.to_string())?;
     if enable{
         let exe=std::env::current_exe().map_err(|e|e.to_string())?;
-        let cmd=format!("\\\"{}\\\"",exe.display());
+        let cmd=format!("\"{}\" --startup",exe.display());
         key.set_value("FolderSync",&cmd).map_err(|e|e.to_string())
     }else{
         match key.delete_value("FolderSync"){Ok(())=>Ok(()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(()),Err(e)=>Err(e.to_string())}
