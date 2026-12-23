@@ -135,11 +135,20 @@ $("startup").onchange = async event => {
     status("Startup update failed", "warning");
   }
 };
-$("toggleActivity").onclick = () => {
+$("toggleActivity").onclick = async () => {
   const content = $("activityContent");
-  content.hidden = !content.hidden;
-  $("toggleActivity").textContent = content.hidden ? "Show Activity" : "Hide Activity";
-  $("toggleActivity").setAttribute("aria-expanded", String(!content.hidden));
+  const expanded = content.hidden;
+  content.hidden = !expanded;
+  $("toggleActivity").textContent = expanded ? "Hide Activity" : "Show Activity";
+  $("toggleActivity").setAttribute("aria-expanded", String(expanded));
+  try {
+    await invoke("set_activity_expanded", { expanded });
+  } catch (error) {
+    content.hidden = expanded;
+    $("toggleActivity").textContent = expanded ? "Show Activity" : "Hide Activity";
+    $("toggleActivity").setAttribute("aria-expanded", String(!expanded));
+    log(["Could not resize window: " + error]);
+  }
 };
 
 $("clearLogs").onclick = () => {
@@ -152,6 +161,7 @@ $("clearLogs").onclick = () => {
 
 async function init() {
   try {
+    await invoke("set_activity_expanded", { expanded: false });
     const saved = await invoke("load_config");
     if (saved) {
       $("source").value = saved.source ?? "";

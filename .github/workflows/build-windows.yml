@@ -37,6 +37,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Generate transparent Windows and desktop icons
+        run: npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+
       - name: Build frontend
         run: npm run build
 

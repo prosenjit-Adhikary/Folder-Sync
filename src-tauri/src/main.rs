@@ -113,6 +113,16 @@ fn set_startup_enabled(enabled: bool) -> Result<(), String> {
     win_replace::set_startup(enabled)
 }
 
+#[tauri::command]
+fn set_activity_expanded(window: tauri::WebviewWindow, expanded: bool) -> Result<(), String> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let current = window.inner_size().map_err(|e| e.to_string())?;
+    let logical_width = current.width as f64 / scale;
+    let target_height = if expanded { 760.0 } else { 560.0 };
+    window.set_size(tauri::LogicalSize::new(logical_width, target_height))
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     let auto_running = Arc::new(AtomicBool::new(false));
     let sync_gate = Arc::new(Mutex::new(()));
@@ -214,7 +224,8 @@ fn main() {
             is_startup_launch,
             hide_startup_window,
             get_startup_enabled,
-            set_startup_enabled
+            set_startup_enabled,
+            set_activity_expanded
         ])
         .run(tauri::generate_context!())
         .expect("Folder Sync failed");

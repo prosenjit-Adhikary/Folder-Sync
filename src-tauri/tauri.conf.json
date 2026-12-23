@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Folder Sync",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "identifier": "com.prosenjit.folder-sync",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -16,9 +16,9 @@
         "label": "main",
         "title": "Folder Sync",
         "width": 820,
-        "height": 690,
+        "height": 560,
         "minWidth": 680,
-        "minHeight": 560,
+        "minHeight": 500,
         "resizable": true,
         "visible": true
       }
