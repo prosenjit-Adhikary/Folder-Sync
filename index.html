@@ -65,14 +65,17 @@
       <section class="panel activity-panel">
         <div class="heading">
           <div><h2>Activity</h2><p id="caption">Sync results and network status appear here.</p></div>
-          <button id="clearLogs" class="link">Clear view</button>
+          <button id="toggleActivity" class="link" aria-expanded="false" aria-controls="activityContent">Show Activity</button>
         </div>
+        <div id="activityContent" hidden>
+        <button id="clearLogs" class="link">Clear view</button>
         <div class="stats">
           <div><span>Copied</span><b id="copied">0</b></div>
           <div><span>Skipped</span><b id="skipped">0</b></div>
           <div><span>Errors</span><b id="errors">0</b></div>
         </div>
         <div id="logs" role="log" aria-live="polite"><p class="empty">Ready. Select folders, then choose Sync Now or Start Auto-Sync.</p></div>
+        </div>
       </section>
     </main>
     <footer><span>Folder Sync v1.0.0</span><span>Windows · Rust · Tauri</span></footer>
