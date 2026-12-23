@@ -1,0 +1,55 @@
+name: Publish Folder Sync v1.1.0
+on:
+  push:
+    branches: [feature/windows-folder-sync]
+    paths: ['.github/workflows/release-v1.1.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for exact Windows build
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          for i in {1..80}; do
+            run=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=100" --jq '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | first // empty')
+            if [[ -n "$run" ]]; then
+              status=$(jq -r .status <<< "$run")
+              conclusion=$(jq -r .conclusion <<< "$run")
+              if [[ "$status" == completed ]]; then
+                [[ "$conclusion" == success ]] || exit 1
+                echo "run_id=$(jq -r .id <<< "$run")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            sleep 15
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.build.outputs.run_id }}
+      - name: Publish verified installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          (( ${#files[@]} == 1 )) || exit 1
+          if gh release view v1.1.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 1
+          fi
+          gh release create v1.1.0 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.1.0" --notes "Windows x64 installer. Multi-size transparent icon, startup auto-sync and collapsible activity. One-way and two-way update with conflict protection. See README for limitations."
