@@ -192,9 +192,7 @@ fn csv_field(value:Option<&serde_json::Value>)->String{
     format!("\"{}\"",text.replace('"',"\"\""))
 }
 
-pub fn export_sync_history()->Result<String,String>{
-    let content=fs::read_to_string(history_path()).map_err(|e|e.to_string())?;
-    let target=app_data_path().join("sync-history.csv");
+fn sync_history_csv(content:&str)->String{
     let mut output=String::from("timestamp,profile,mode,copied,skipped,errors,planned,conflicts,protected\n");
     for line in content.lines(){
         let Ok(v)=serde_json::from_str::<serde_json::Value>(line) else{continue;};
@@ -202,6 +200,17 @@ pub fn export_sync_history()->Result<String,String>{
         let row=fields.iter().map(|key|csv_field(v.get(*key))).collect::<Vec<_>>().join(",");
         output.push_str(&row);output.push('\n');
     }
+    output
+}
+
+pub fn export_sync_history()->Result<String,String>{
+    let content=match fs::read_to_string(history_path()){
+        Ok(value)=>value,
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>String::new(),
+        Err(error)=>return Err(error.to_string()),
+    };
+    let target=app_data_path().join("sync-history.csv");
+    let output=sync_history_csv(&content);
     fs::create_dir_all(app_data_path()).map_err(|e|e.to_string())?;
     fs::write(&target,output).map_err(|e|e.to_string())?;Ok(target.to_string_lossy().to_string())
 }
@@ -1167,6 +1176,13 @@ mod tests{
             log(&path,&mut disk_summary,format!("persisted {index}"));
         }
         assert_eq!(fs::read_to_string(path).unwrap().lines().count(),10);
+    }
+
+    #[test]fn missing_sync_history_exports_a_header_only_csv(){
+        assert_eq!(
+            sync_history_csv(""),
+            "timestamp,profile,mode,copied,skipped,errors,planned,conflicts,protected\n"
+        );
     }
 
     #[test]fn csv_fields_escape_quotes_commas_and_prevent_formula_injection(){
