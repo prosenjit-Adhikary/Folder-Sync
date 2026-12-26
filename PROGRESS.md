@@ -2,14 +2,22 @@
 
 Updated: 2026-12-26
 
-## v1.3.0 integration and release
+## Current published release — v1.3.0
 
-- Integration PR: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/2
-- Integration branch: `feature/v1.3.0-mainline`
-- Integration commit before release automation/docs: `98030b3b2c1108266d13b9f8e268c924306b3c55`
-- Release automation/docs follow-up: exact branch head is recorded in the PR.
-- v1.3.0 release workflow publishes only after a successful Windows build for the exact main-branch release commit; it refuses to overwrite an existing v1.3.0 tag/release.
-- Application version is aligned at 1.3.0 in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json.
+- Release page: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0
+- Direct Windows x64 installer: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe
+- Installer filename: `Folder.Sync_1.3.0_x64-setup.exe`
+- Installer size: 2,589,882 bytes.
+- Installer SHA-256: `58e6ad4987f630f4b070f29ec0835b50cca754a6810c2ed598dd21a49ab1ec8e`
+- Checksum file: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/SHA256SUMS.txt
+- Tag target / release main commit: `593d543e5fb8bf8c1785f9964dee385826b17f81`
+- Integration PR #2: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/2 — merged.
+- PR squash merge commit: `fe3c98cb015a80b6ea4533378ad6b6064b4324e3`
+- Release filename-normalization workflow fix: `593d543e5fb8bf8c1785f9964dee385826b17f81`.
+- Exact-main Windows build Run #106: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51930272614 — SUCCESS.
+- Exact-main release workflow Run #2: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51930272585 — SUCCESS.
+- Build included frontend, 24 Rust tests, PowerShell/Rust password KDF compatibility self-test, NSIS installer packaging and artifact upload.
+- Existing v1.2.0 tag, release and installer remain unchanged.
 
 ## v1.3.0 feature set
 
@@ -17,6 +25,7 @@ Updated: 2026-12-26
 - Password-protected Windows uninstall using salted PBKDF2-HMAC-SHA256.
 - Manual uninstall password prompt integrated with the NSIS uninstall lifecycle; incorrect password or Cancel blocks manual removal.
 - In-place app update flow is exempt from uninstall password prompt.
+- Standard current-user Windows install/uninstall registration.
 - Fixed window with maximize disabled.
 - Image hardening: 12 MiB cap, 10,000 px per side, 20 MP cap, format allow-list and full decode validation.
 - Restricted local Tauri asset protocol and restrictive CSP.
@@ -25,25 +34,27 @@ Updated: 2026-12-26
 ## Automated verification
 
 - Feature-head Run #93: PASS — 24 Rust tests, KDF interoperability, frontend build, NSIS package and artifact upload.
-- Mainline integration Run #94 for `98030b3b2c1108266d13b9f8e268c924306b3c55`: PASS — all build/test/package/upload steps.
-- Run #97 validates release automation and docs follow-up at its exact commit; see PR #2 for the latest state.
-- Exact main-branch build is required again after merge; the release workflow waits for that exact SHA and uses only its artifact.
-- No historical v1.2.0 tag or installer is changed.
+- Mainline integration Run #94 / #95: PASS — all build/test/package/upload steps.
+- Exact release metadata workflow was corrected to normalize Tauri's `Folder Sync_1.3.0_x64-setup.exe` output to the established `Folder.Sync_1.3.0_x64-setup.exe` release filename.
+- Exact-main Run #106 and release Run #2 succeeded for commit `593d543e5fb8bf8c1785f9964dee385826b17f81`.
+- Release includes the installer and `SHA256SUMS.txt`; the installer SHA-256 is recorded above.
+- No historical v1.2.0 tag or installer was changed.
 
 ## Manual Windows acceptance — still outstanding
 
 CI does not equal interactive acceptance on the end user's PC. The following remain to be checked on Windows 10/11:
+- Install v1.3.0 and confirm Folder Sync appears in Windows Installed Apps.
 - Upload a picture theme, restart the application, confirm it persists, then remove it.
 - Set, change and remove the uninstall password.
 - Correct password permits uninstall; wrong password and Cancel block it.
 - An ordinary application upgrade does not trigger the uninstall password dialog.
-- Confirm the app remains available in Windows Installed Apps and the uninstaller entry works.
+- Record the Windows build, installer version, results and screenshots/logs here after testing.
 
 The uninstall password is a local-user confirmation barrier, not tamper-proof against a local administrator. Do not claim the interactive checks above passed until they have been observed on a real PC.
 
 ## Release numbering
 
-- v1.2.0 is the published advanced-sync feature release.
+- v1.2.0 is the published advanced-sync feature release and remains unchanged.
 - v1.2.1 remains available for patch-only fixes on the v1.2 line; do not put the new v1.3.0 features under that patch version.
-- v1.3.0 is the next feature release; patches on that line use v1.3.1 onward.
+- v1.3.0 is the current feature release; patches on that line use v1.3.1 onward.
 - Preserve all published historical tags/assets.
