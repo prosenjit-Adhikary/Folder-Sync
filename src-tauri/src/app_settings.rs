@@ -210,7 +210,18 @@ fn read_password_record() -> Result<Option<PasswordRecord>, String> {
     if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 512 {
         return Err("The uninstall password file failed its safety check.".into());
     }
-    let content = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let opened = file.metadata().map_err(|error| error.to_string())?;
+    if !opened.is_file() || opened.len() > 512 {
+        return Err("The uninstall password file changed during validation.".into());
+    }
+    let mut content = String::with_capacity(opened.len() as usize);
+    file.take(513)
+        .read_to_string(&mut content)
+        .map_err(|error| error.to_string())?;
+    if content.len() > 512 {
+        return Err("The uninstall password file is too large.".into());
+    }
     let mut salt = None;
     let mut hash = None;
     let mut iterations = None;
