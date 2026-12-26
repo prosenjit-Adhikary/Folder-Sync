@@ -8,6 +8,7 @@ use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 const RESUME_CHUNK_SIZE:usize=8*1024*1024;
 const MAX_SUMMARY_LOG_LINES:usize=1200;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+static PROFILE_STORE_GATE:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
