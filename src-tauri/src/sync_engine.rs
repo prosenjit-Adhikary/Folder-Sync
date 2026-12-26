@@ -514,7 +514,7 @@ fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enable
         // artifacts. Never touch the currently installed destination file.
         remove_if_exists(&part)?;
         remove_if_exists(&checkpoint_path)?;
-        let mut file=OpenOptions::new().write(true).create_new(true).open(&part)?;
+        let file=OpenOptions::new().write(true).create_new(true).open(&part)?;
         let _=set_internal_file_hidden(&part,true);
         file.sync_all()?;
         drop(file);
@@ -962,7 +962,12 @@ pub fn preview_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
         }
         if !source_complete||!destination_complete{summary.errors+=1;log(log_file,&mut summary,"Preview is incomplete because a folder scan had errors.");}
     }
-    log(log_file,&mut summary,format!("PREVIEW DONE planned={} conflicts={} protected={} skipped={} errors={}",summary.planned,summary.conflicts,summary.protected,summary.skipped,summary.errors));
+    let planned=summary.planned;
+    let conflicts=summary.conflicts;
+    let protected=summary.protected;
+    let skipped=summary.skipped;
+    let errors=summary.errors;
+    log(log_file,&mut summary,format!("PREVIEW DONE planned={planned} conflicts={conflicts} protected={protected} skipped={skipped} errors={errors}"));
     summary
 }
 
