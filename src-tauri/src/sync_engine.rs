@@ -71,12 +71,14 @@ fn backups_path()->PathBuf{app_data_path().join("backups")}
 fn history_path()->PathBuf{app_data_path().join("sync_history.jsonl")}
 
 pub fn list_profiles()->Result<Vec<String>,String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
     let path=profiles_path();
     let data=match fs::read(&path){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(Vec::new()),Err(e)=>return Err(e.to_string())};
     let profiles:BTreeMap<String,SyncConfig>=serde_json::from_slice(&data).map_err(|e|format!("Invalid profile store: {e}"))?;
     Ok(profiles.keys().cloned().collect())
 }
 pub fn save_profile(name:&str,config:&SyncConfig)->Result<(),String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
     let name=name.trim();
     if name.is_empty()||name.len()>64||name.chars().any(|c|c.is_control()){return Err("Profile name must be 1-64 printable characters.".into());}
     let path=profiles_path();
@@ -95,11 +97,13 @@ pub fn save_profile(name:&str,config:&SyncConfig)->Result<(),String>{
     match replace_file_safely(&temporary,&path){Ok(())=>Ok(()),Err(e)=>{let _=remove_if_exists(&temporary);Err(e.to_string())}}
 }
 pub fn load_profile(name:&str)->Result<SyncConfig,String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
     let bytes=fs::read(profiles_path()).map_err(|e|e.to_string())?;
     let profiles:BTreeMap<String,SyncConfig>=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
     profiles.get(name).cloned().ok_or_else(||format!("Profile not found: {name}"))
 }
 pub fn delete_profile(name:&str)->Result<(),String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
     let path=profiles_path();let bytes=fs::read(&path).map_err(|e|e.to_string())?;
     let mut profiles:BTreeMap<String,SyncConfig>=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
     if profiles.remove(name).is_none(){return Err(format!("Profile not found: {name}"));}
