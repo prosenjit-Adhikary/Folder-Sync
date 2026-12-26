@@ -69,7 +69,7 @@ Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds t
 
 ## Windows acceptance note
 
-The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperability and NSIS packaging. The v1.3.1 candidate also explicitly clears stale Windows uninstall visibility/NoRemove flags in the current-user Programs and Features registry entry. It does not replace interactive checks on a user's own PC. Verify picture upload/restart/removal, password set/change/remove, correct-password uninstall, wrong-password/Cancel blocking and in-place update behaviour on Windows 10/11. The uninstall password is a local-user prompt, not a tamper-proof barrier against a local administrator.
+The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperability and NSIS packaging. The v1.3.1 candidate uses a machine-wide NSIS installation under Program Files and registers its uninstaller under HKLM for Control Panel → Programs and Features. Setup requests Administrator permission and migrates the previous per-user installation while preserving user data. It does not replace interactive checks on a user's own PC. Verify picture upload/restart/removal, password set/change/remove, correct-password uninstall, wrong-password/Cancel blocking and in-place update behaviour on Windows 10/11. The uninstall password is a local-user prompt, not a tamper-proof barrier against a local administrator.
 
 ## Operational notes
 

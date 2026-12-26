@@ -25,7 +25,7 @@ Updated: 2026-12-26
 - Password-protected Windows uninstall using salted PBKDF2-HMAC-SHA256.
 - Manual uninstall password prompt integrated with the NSIS uninstall lifecycle; incorrect password or Cancel blocks manual removal.
 - In-place app update flow is exempt from uninstall password prompt.
-- Standard current-user Windows install/uninstall registration.
+- Standard Windows uninstall registration (machine-wide for the v1.3.1 Control Panel-compatible candidate).
 - Fixed window with maximize disabled.
 - Image hardening: 12 MiB cap, 10,000 px per side, 20 MP cap, format allow-list and full decode validation.
 - Restricted local Tauri asset protocol and restrictive CSP.
@@ -70,7 +70,7 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Native window auto-sizes once at startup to the current monitor work area, excluding taskbar/dock and accounting for DPI; it remains non-resizable and page-level scrolling is disabled.
 - During manual, scheduled and tray-triggered sync runs, the status light pulses; the automatic scheduler's idle wait is shown with a steady light.
 - Picture Theme enables translucent glass foreground panels while retaining readable controls; the default dark theme remains unchanged.
-- NSIS post-install reasserts Tauri's exact `${UNINSTKEY}` in the current-user hive and removes stale `SystemComponent` / `NoRemove` flags so Programs and Features can show the app and its Remove action; no machine-wide HKLM entry or silent-uninstall bypass is added.
+- v1.3.1 installer uses Tauri `perMachine` mode so Programs and Features metadata is registered under HKLM; setup requests Administrator/UAC permission. It migrates an existing current-user installation with Tauri's `/UPDATE` path (preserving app data/password) before placing the app in Program Files.
 - The password verifier launches through NSIS `nsExec`, suppressing the PowerShell console window while retaining the visible password dialog and fail-closed result check.
 - Password controls use separate Enable, Change and Remove flows, protection-state feedback, temporary show/hide and inline validation; the existing PBKDF2 backend is unchanged.
 - Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
@@ -78,5 +78,5 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Exact-head Windows CI Run #51936305140 for commit `6e319d5132e170d6353ff820a78e0692040453c3` — SUCCESS (frontend, Rust tests, KDF, uninstall registry/verifier checks, NSIS installer and artifact upload).
 
 - Photo Theme rendering follow-up: selected image is moved to a dedicated viewport backdrop and the foreground panels/controls use stronger translucent glass surfaces; real-PC visual confirmation remains outstanding.
-- Control Panel uninstall follow-up: clear stale `SystemComponent` and `NoRemove` flags, use Tauri's `${UNINSTKEY}` directly, and statically verify that the interactive `UninstallString` remains registered. Exact-head Windows CI and real-PC Programs and Features validation are pending.
+- Control Panel follow-up: switched the candidate to machine-wide `perMachine` installation (HKLM), added migration of the old current-user installation, and added a CI smoke test that actually installs the generated EXE, checks the HKLM Programs and Features entry/Remove metadata, runs its uninstaller, and checks registry cleanup. Exact-head Windows CI and real-PC Control Panel validation are pending.
 

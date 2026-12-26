@@ -55,6 +55,9 @@ jobs:
 
       - name: Build Windows installer
         run: npm run tauri -- build --bundles nsis
+      - name: Smoke-test actual Programs and Features registration and uninstaller
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-installed-programs-and-features.ps1
+
 
       - name: Upload NSIS installer
         uses: actions/upload-artifact@v4
