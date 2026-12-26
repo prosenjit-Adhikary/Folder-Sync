@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_settings;
 mod sync_engine;
 mod win_replace;
 
@@ -160,6 +161,40 @@ fn restore_backup(id: String, state: State<'_, AppState>) -> Result<String, Stri
 fn export_sync_history() -> Result<String, String> { write_sync_history() }
 
 #[tauri::command]
+fn set_background_image(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    app_settings::set_background_image(&app, &path)
+}
+
+#[tauri::command]
+fn get_background_image(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    app_settings::get_background_image(&app)
+}
+
+#[tauri::command]
+fn clear_background_image(app: tauri::AppHandle) -> Result<(), String> {
+    app_settings::clear_background_image(&app)
+}
+
+#[tauri::command]
+fn uninstall_password_enabled() -> Result<bool, String> {
+    app_settings::uninstall_password_enabled()
+}
+
+#[tauri::command]
+fn set_uninstall_password(
+    current_password: Option<String>,
+    new_password: String,
+    confirmation: String,
+) -> Result<(), String> {
+    app_settings::set_uninstall_password(current_password, new_password, confirmation)
+}
+
+#[tauri::command]
+fn remove_uninstall_password(current_password: String) -> Result<(), String> {
+    app_settings::remove_uninstall_password(current_password)
+}
+
+#[tauri::command]
 fn is_startup_launch() -> bool {
     std::env::args().any(|arg| arg == "--startup")
 }
@@ -187,7 +222,7 @@ fn set_window_panels(window: tauri::WebviewWindow, activity_expanded: bool, adva
     let current = window.inner_size().map_err(|e| e.to_string())?;
     let logical_width = current.width as f64 / scale;
     let target_height = 560.0 + if activity_expanded { 200.0 } else { 0.0 }
-        + if advanced_expanded { 320.0 } else { 0.0 };
+        + if advanced_expanded { 540.0 } else { 0.0 };
     window.set_size(tauri::LogicalSize::new(logical_width, target_height))
         .map_err(|e| e.to_string())
 }
@@ -308,7 +343,13 @@ fn main() {
             delete_profile,
             list_backups,
             restore_backup,
-            export_sync_history
+            export_sync_history,
+            set_background_image,
+            get_background_image,
+            clear_background_image,
+            uninstall_password_enabled,
+            set_uninstall_password,
+            remove_uninstall_password
         ])
         .run(tauri::generate_context!())
         .expect("Folder Sync failed");
