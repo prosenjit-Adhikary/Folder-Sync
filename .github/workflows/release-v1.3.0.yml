@@ -90,13 +90,18 @@ jobs:
           shopt -s nullglob
           files=(release-assets/*.exe)
           (( ${#files[@]} == 1 )) || { echo "Expected exactly one Windows installer."; exit 1; }
-          [[ "$(basename "${files[0]}")" == "Folder.Sync_1.3.0_x64-setup.exe" ]] || {
-            echo "Unexpected installer filename: $(basename "${files[0]}")"
-            exit 1
-          }
+          source_name="$(basename "${files[0]}")"
+          case "$source_name" in
+            "Folder Sync_1.3.0_x64-setup.exe"|"Folder.Sync_1.3.0_x64-setup.exe") ;;
+            *) echo "Unexpected installer filename: $source_name"; exit 1 ;;
+          esac
           test -s "${files[0]}"
-          (cd release-assets && sha256sum "$(basename "${files[0]}")" > SHA256SUMS.txt)
-          gh release create v1.3.0 "${files[0]}" release-assets/SHA256SUMS.txt \
+          installer="release-assets/Folder.Sync_1.3.0_x64-setup.exe"
+          if [[ "${files[0]}" != "$installer" ]]; then
+            mv "${files[0]}" "$installer"
+          fi
+          (cd release-assets && sha256sum "Folder.Sync_1.3.0_x64-setup.exe" > SHA256SUMS.txt)
+          gh release create v1.3.0 "$installer" release-assets/SHA256SUMS.txt \
             --repo "$REPOSITORY" \
             --target "$TARGET_SHA" \
             --title "Folder Sync v1.3.0 — Picture Themes & Uninstall Protection" \
