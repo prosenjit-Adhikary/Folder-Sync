@@ -5,7 +5,13 @@ mod win_replace;
 
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use std::{thread, time::Duration};
-use sync_engine::{SyncConfig, SyncSummary, run_sync, log_path, save_config as persist_config, load_config as read_config, validate};
+use sync_engine::{
+    SyncConfig, SyncSummary, BackupEntry, run_sync, preview_sync as build_preview, log_path,
+    save_config as persist_config, load_config as read_config, validate,
+    list_profiles as read_profiles, save_profile as persist_profile, load_profile as read_profile,
+    delete_profile as remove_profile, list_backups as read_backups,
+    restore_backup as restore_saved_backup, export_sync_history as write_sync_history,
+};
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
@@ -91,6 +97,46 @@ fn load_config() -> Result<Option<SyncConfig>, String> {
     read_config()
 }
 
+
+#[tauri::command]
+fn preview_sync(config: SyncConfig) -> Result<SyncSummary, String> {
+    validate(&config)?;
+    Ok(build_preview(&config, &log_path()))
+}
+
+#[tauri::command]
+fn list_profiles() -> Result<Vec<String>, String> { read_profiles() }
+
+#[tauri::command]
+fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
+    validate(&config)?;
+    persist_profile(&name, &config)?;
+    let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
+    *latest = Some(config);
+    Ok(())
+}
+
+#[tauri::command]
+fn load_profile(name: String, state: State<'_, AppState>) -> Result<SyncConfig, String> {
+    let config = read_profile(&name)?;
+    validate(&config)?;
+    let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
+    *latest = Some(config.clone());
+    Ok(config)
+}
+
+#[tauri::command]
+fn delete_profile(name: String) -> Result<(), String> { remove_profile(&name) }
+
+#[tauri::command]
+fn list_backups() -> Result<Vec<BackupEntry>, String> { read_backups() }
+
+#[tauri::command]
+fn restore_backup(id: String) -> Result<String, String> { restore_saved_backup(&id) }
+
+#[tauri::command]
+fn export_sync_history() -> Result<String, String> { write_sync_history() }
+
 #[tauri::command]
 fn is_startup_launch() -> bool {
     std::env::args().any(|arg| arg == "--startup")
@@ -114,11 +160,12 @@ fn set_startup_enabled(enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_activity_expanded(window: tauri::WebviewWindow, expanded: bool) -> Result<(), String> {
+fn set_window_panels(window: tauri::WebviewWindow, activity_expanded: bool, advanced_expanded: bool) -> Result<(), String> {
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let current = window.inner_size().map_err(|e| e.to_string())?;
     let logical_width = current.width as f64 / scale;
-    let target_height = if expanded { 760.0 } else { 560.0 };
+    let target_height = 560.0 + if activity_expanded { 200.0 } else { 0.0 }
+        + if advanced_expanded { 320.0 } else { 0.0 };
     window.set_size(tauri::LogicalSize::new(logical_width, target_height))
         .map_err(|e| e.to_string())
 }
@@ -225,7 +272,15 @@ fn main() {
             hide_startup_window,
             get_startup_enabled,
             set_startup_enabled,
-            set_activity_expanded
+            set_window_panels,
+            preview_sync,
+            list_profiles,
+            save_profile,
+            load_profile,
+            delete_profile,
+            list_backups,
+            restore_backup,
+            export_sync_history
         ])
         .run(tauri::generate_context!())
         .expect("Folder Sync failed");
