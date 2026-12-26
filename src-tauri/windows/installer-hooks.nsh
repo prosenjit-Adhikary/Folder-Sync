@@ -7,7 +7,7 @@
 
   ReadEnvStr $R0 "LOCALAPPDATA"
   StrCmp $R0 "" fs_uninstall_password_done
-  IfFileExists "$R0\\FolderSync\\uninstall-password.ini" 0 fs_uninstall_password_done
+  IfFileExists "$R0\FolderSync\uninstall-password.ini" 0 fs_uninstall_password_done
 
   ; Password verification requires an interactive desktop. A silent or
   ; passive uninstall must not silently bypass the user's configured password.
@@ -18,9 +18,9 @@
     Goto fs_uninstall_password_blocked
   ${EndIf}
 
-  IfFileExists "$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" 0 fs_uninstall_password_blocked
+  IfFileExists "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0 fs_uninstall_password_blocked
   ClearErrors
-  ExecWait '"$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\\resources\\uninstall-password-check.ps1"' $R1
+  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\resources\uninstall-password-check.ps1"' $R1
   IfErrors fs_uninstall_password_blocked
   StrCmp $R1 "0" fs_uninstall_password_done fs_uninstall_password_blocked
 
