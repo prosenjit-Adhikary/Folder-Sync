@@ -286,6 +286,7 @@ $("clearLogs").onclick = () => {
 function applyBackgroundImage(path) {
   const assetUrl = convertFileSrc(path);
   document.documentElement.style.setProperty("--user-background-image", "url(" + JSON.stringify(assetUrl) + ")");
+  document.documentElement.classList.add("photo-theme");
   document.body.classList.add("photo-theme");
   $("backgroundStatus").textContent = "Custom picture applied";
 }
@@ -294,6 +295,7 @@ async function loadBackgroundImage() {
   if (path) applyBackgroundImage(path);
   else {
     document.documentElement.style.removeProperty("--user-background-image");
+    document.documentElement.classList.remove("photo-theme");
     document.body.classList.remove("photo-theme");
     $("backgroundStatus").textContent = "Using the default theme";
   }
@@ -320,6 +322,7 @@ $("clearBackground").onclick = async () => {
   try {
     await invoke("clear_background_image");
     document.documentElement.style.removeProperty("--user-background-image");
+    document.documentElement.classList.remove("photo-theme");
     document.body.classList.remove("photo-theme");
     $("backgroundStatus").textContent = "Using the default theme";
     log(["Custom picture theme removed."]);

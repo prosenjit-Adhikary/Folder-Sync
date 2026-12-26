@@ -75,4 +75,6 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Password controls use separate Enable, Change and Remove flows, protection-state feedback, temporary show/hide and inline validation; the existing PBKDF2 backend is unchanged.
 - Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
 - Added Rust unit tests for full-HD, scaled 1366×768, 1024×600 and small-display sizing cases.
-- Exact-head Windows CI and manual acceptance of Programs and Features registration, hidden verifier launch and password change/removal flows are pending.
+- Exact-head Windows CI Run #51936305140 for commit `6e319d5132e170d6353ff820a78e0692040453c3` — SUCCESS (frontend, Rust tests, KDF, uninstall registry/verifier checks, NSIS installer and artifact upload).
+
+- Photo Theme rendering follow-up: selected image is moved to a dedicated viewport backdrop and the foreground panels/controls use stronger translucent glass surfaces; real-PC visual confirmation remains outstanding.

@@ -163,3 +163,89 @@ body.photo-theme .uninstall-message{background:rgba(14,27,43,.58)}
   .uninstall-message{margin-top:5px;padding:4px 7px}
   .uninstall-actions{margin-top:6px}
 }
+
+
+/* v1.3.1 photo-theme rendering correction:
+   Put the selected image on a dedicated viewport backdrop, then let the
+   foreground surfaces reveal it through a stronger, readable glass layer.
+   This avoids depending on the body background's paint order in WebView2. */
+html.photo-theme {
+  background: #0b1220;
+}
+body.photo-theme {
+  position: relative;
+  isolation: isolate;
+  background: transparent !important;
+  background-image: none !important;
+}
+body.photo-theme::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(5, 12, 22, .10), rgba(5, 12, 22, .18)),
+    var(--user-background-image, none),
+    radial-gradient(ellipse at 80% -15%, rgba(35, 99, 160, .16), transparent 42%);
+  background-size: cover, cover, auto;
+  background-position: center, center, top right;
+  background-repeat: no-repeat;
+}
+body.photo-theme #app {
+  position: relative;
+  z-index: 0;
+}
+body.photo-theme .panel {
+  background:
+    linear-gradient(135deg, rgba(255,255,255,.105), rgba(255,255,255,.025) 58%, rgba(255,255,255,.065)),
+    rgba(8, 16, 29, .30);
+  border-color: rgba(190, 211, 235, .52);
+  backdrop-filter: blur(26px) saturate(1.45);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  box-shadow:
+    0 12px 30px rgba(0,0,0,.28),
+    inset 0 1px 0 rgba(255,255,255,.16);
+}
+body.photo-theme .main-nav,
+body.photo-theme .sub-nav {
+  background: rgba(12, 24, 40, .42);
+  border-color: rgba(172, 197, 225, .34);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+}
+body.photo-theme .pill,
+body.photo-theme .setting,
+body.photo-theme .advanced-item,
+body.photo-theme .stats div,
+body.photo-theme #logs {
+  background-color: rgba(12, 23, 39, .43);
+  border-color: rgba(156, 181, 211, .32);
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+}
+body.photo-theme .path input,
+body.photo-theme .setting select,
+body.photo-theme .number input,
+body.photo-theme .profile-row input,
+body.photo-theme .profile-row select,
+body.photo-theme .backup-row select,
+body.photo-theme .advanced-item select,
+body.photo-theme .advanced-item input,
+body.photo-theme .exclusion-field textarea,
+body.photo-theme .password-field {
+  background-color: rgba(7, 15, 27, .48);
+  border-color: rgba(158, 185, 215, .40);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+body.photo-theme .uninstall-card {
+  background: rgba(8, 17, 30, .36);
+  border-color: rgba(174, 199, 228, .42);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+}
+body.photo-theme .topbar,
+body.photo-theme footer {
+  text-shadow: 0 1px 5px rgba(0,0,0,.75);
+}
