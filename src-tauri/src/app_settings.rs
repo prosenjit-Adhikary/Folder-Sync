@@ -13,8 +13,8 @@ use tauri::Manager;
 use crate::win_replace::replace_file_safely;
 
 const MAX_BACKGROUND_BYTES: u64 = 12 * 1024 * 1024;
-const MAX_IMAGE_SIDE: u32 = 12_000;
-const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+const MAX_IMAGE_SIDE: u32 = 10_000;
+const MAX_IMAGE_PIXELS: u64 = 20_000_000;
 const PASSWORD_ITERATIONS: u32 = 180_000;
 const PASSWORD_HASH_BYTES: usize = 32;
 
@@ -47,7 +47,7 @@ fn read_valid_background(path: &Path) -> Result<(ImageFormat, Vec<u8>), String> 
         return Err("Choose a picture smaller than 12 MB.".into());
     }
 
-    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let file = File::open(path).map_err(|error| error.to_string())?;
     let opened = file.metadata().map_err(|error| error.to_string())?;
     if !opened.is_file() || opened.len() != metadata.len() {
         return Err("The selected picture changed while it was being opened.".into());
@@ -69,9 +69,13 @@ fn read_valid_background(path: &Path) -> Result<(ImageFormat, Vec<u8>), String> 
     if background_name(format).is_none() {
         return Err("Only PNG, JPG/JPEG and WebP pictures are supported. SVG files are not accepted.".into());
     }
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|error| format!("The picture header is invalid: {error}"))?;
+    // Decode the image rather than trusting only its file extension or header.
+    // Raster-only formats avoid SVG/script payloads; a pixel cap limits memory use.
+    let decoded = reader
+        .decode()
+        .map_err(|error| format!("The picture data is invalid: {error}"))?;
+    let width = decoded.width();
+    let height = decoded.height();
     let pixels = u64::from(width).saturating_mul(u64::from(height));
     if width == 0
         || height == 0
@@ -79,8 +83,9 @@ fn read_valid_background(path: &Path) -> Result<(ImageFormat, Vec<u8>), String> 
         || height > MAX_IMAGE_SIDE
         || pixels > MAX_IMAGE_PIXELS
     {
-        return Err("The picture dimensions are too large (maximum 12,000 px per side and 40 megapixels).".into());
+        return Err("The picture dimensions are too large (maximum 10,000 px per side and 20 megapixels).".into());
     }
+    drop(decoded);
     Ok((format, bytes))
 }
 
@@ -142,6 +147,10 @@ pub fn get_background_image(app: &tauri::AppHandle) -> Result<Option<String>, St
                 }
                 if metadata.len() == 0 || metadata.len() > MAX_BACKGROUND_BYTES {
                     return Err("Saved theme asset failed its size check.".into());
+                }
+                let (format, _) = read_valid_background(&path)?;
+                if background_name(format) != Some(file_name) {
+                    return Err("Saved theme asset format does not match its filename.".into());
                 }
                 return Ok(Some(path.to_string_lossy().to_string()));
             }
