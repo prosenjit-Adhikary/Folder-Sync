@@ -2,25 +2,24 @@
 
 Updated: 2026-12-26
 
-## v1.1.4 — resumable transfer and Windows build recovery
-- Root cause of the failed v1.1.3 Windows build: the refactor of src-tauri/Cargo.toml omitted the direct Windows-only winreg dependency while src/win_replace.rs still uses winreg for HKCU Run startup integration. Re-add winreg as a direct Windows target dependency; the exact-head Windows workflow failed during cargo test with E0432/E0433 and skipped installer packaging.
-- Preserve the fixed-size native desktop window: 820 logical px wide, 560 px default height, Activity expands to 760 px; user resize and WebView zoom are disabled.
-- Replace restart-from-zero copies with resumable 8 MiB chunks. Each file transfer writes a hidden, destination-side partial file and an atomically replaced checkpoint. The checkpoint records source/destination identity, source size/mtime, completed byte offset and SHA-256 of the durable partial prefix.
-- Resume validates the checkpoint and re-hashes the saved prefix before seeking to the recorded byte offset. Uncheckpointed tail bytes are truncated; a stale/corrupt checkpoint or changed source safely restarts that file.
-- Each completed chunk is flushed and synced before its checkpoint advances. Final SHA-256 must match the source before the partial file is atomically installed; the prior destination remains intact until then.
-- Ignore Folder Sync reserved internal partial/checkpoint/backup artifacts during one-way and two-way scans. Internal partial and checkpoint files are marked hidden on Windows.
-- Add recovery tests for a checkpointed interrupted transfer, stale source fingerprint, tampered-prefix rejection, truncation of uncheckpointed tail data, on-disk final SHA-256 verification, and reserved-artifact exclusion.
-- The first v1.1.4 Windows test attempt exposed a Vec<u8>-versus-hex-String comparison in final transfer verification. Corrected by hashing the persisted part from disk, hex-encoding both digests, and rechecking source metadata after hashing.
-- Do not claim release complete until the exact commit's Windows CI, Rust tests and NSIS artifact publication succeed. Real SMB disconnect/power-loss behavior still requires a Windows machine-side smoke test.
+## Current published release — v1.2.0
 
-## v1.2.0 — advanced sync suite
-- Added non-destructive Sync Preview / Dry Run with planned add/update/conflict/protected counts.
-- Retained and surfaced Delete Protection: neither sync mode silently propagates deletions; destination-only and one-sided-missing files are preserved.
-- Added local version backups before destination replacement and a validated restore command.
-- Added configurable network retry attempts/delay and retained resumable per-file chunk checkpoints.
-- Added configurable two-way conflict policy: manual, keep source, keep destination, keep both.
-- Added wildcard exclusion rules for file names and nested paths.
-- Added JSONL per-run sync history and CSV export.
-- Added named, persistent sync profiles.
-- Added configurable transfer bandwidth cap (KB/s; zero is unlimited).
-- Windows CI and runtime verification remain pending for the final v1.2.0 commit. Real SMB network interruption testing still requires a Windows/SMB environment.
+- v1.2.0 is the current feature release and its Windows x64 installer is published on GitHub Releases.
+- The application version is aligned at 1.2.0 in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json.
+- Advanced features: Sync Preview/Dry Run, Delete Protection, Version Backup & Restore, configurable network retries with resumable transfers, conflict policies, wildcard exclusions, JSONL history/CSV reports, multiple profiles and bandwidth control.
+- The v1.2.0 installer was created by the successful exact-build Windows workflow. Follow-up active-sync safety guards were also built and tested successfully in Windows CI.
+- Existing v1.0.0–v1.1.4 tags and installers remain unchanged. There is no published v1.1.3 or v1.1.5 package.
+
+## Verification and remaining limitations
+
+- Rust unit tests cover preview non-destructiveness, deletion protection, exclusion patterns, conflict policies, and resumable-transfer checkpoint behavior.
+- The Windows build workflow runs the frontend build, Rust tests and NSIS installer packaging.
+- Real SMB outage/reconnect, forced process termination, and reboot recovery still require testing on a Windows PC with a real SMB server. Do not claim those physical tests passed based only on CI.
+
+## Versioning policy
+
+- Feature additions: increment MINOR (v1.2.0 → v1.3.0).
+- Bug fixes and small corrections without a new feature set: increment PATCH (v1.2.0 → v1.2.1 → v1.2.2).
+- Major/breaking changes only: increment MAJOR (eventually v2.0.0).
+- Sort numeric components, so v1.10.0 follows v1.9.0.
+- Never use dependency versions (such as Tauri 2.x) as the Folder Sync application version.

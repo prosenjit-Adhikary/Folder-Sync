@@ -2,47 +2,54 @@
 
 Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
 
-## Recommended download
+## Latest release — v1.2.0
 
-**Recommended sequential release: [Folder Sync v1.1.5](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.1.5).**
+**[Download Folder Sync v1.2.0 — Windows x64 installer](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.2.0/Folder.Sync_1.2.0_x64-setup.exe)** · [Release notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.2.0)
 
-The v1.1.5 installer contains the advanced feature set: Sync Preview, deletion protection, version backup/restore, retry and resumable transfer, conflict policies, exclusion rules, sync history/CSV export, multiple profiles and bandwidth control. It also includes the core one-way/two-way sync functionality.
+v1.2.0 is the current feature release. It includes the established one-way/two-way synchronization features plus Sync Preview, Delete Protection, Version Backup & Restore, Automatic Network Recovery, advanced conflict policies, exclusion rules, sync history/CSV, multiple profiles and bandwidth control.
 
-> **Version-number correction:** the same advanced feature set was first published by mistake under the v1.2.0 label. That old release is retained for existing links but is superseded. Download v1.1.5 for the correctly numbered package. There is no Folder Sync v2.0.0 release.
+## Release history
 
-## Version history and package contents
+See [Release History](docs/RELEASE-HISTORY.md) for the complete version-by-version list, package features and direct installer links. The list is sorted by numeric semantic version, not alphabetically or by text.
 
-See **[Release History](docs/RELEASE-HISTORY.md)** for the ordered version list and the features included in each downloadable installer. Each release page also contains its own feature notes before the download asset.
+Published packages currently run from v1.0.0 through v1.2.0. There is no official v1.1.3 or v1.1.5 package. Do not use the Tauri dependency version (2.x) as the Folder Sync application version.
 
-- v1.1.5 — recommended corrected release; advanced sync and safety features.
-- v1.1.4 — resumable 8 MiB transfer checkpoints, restart recovery and safe replacement.
-- v1.1.3 — no official release/tag was published.
-- v1.1.2, v1.1.1, v1.1.0 and v1.0.0 — earlier packages with their own feature and fix history.
-- v1.2.0 — superseded/misnumbered historical release; see the warning above.
+## Version numbering policy
+
+Folder Sync uses three-part semantic versions: MAJOR.MINOR.PATCH.
+
+- **1.x.0 — feature release:** increment MINOR when a new user-facing feature or a substantial new capability is added. Example: v1.2.0; the next feature release after it will be v1.3.0.
+- **1.x.y — bug-fix release:** increment PATCH for bug fixes, stability fixes and small corrections without introducing a new feature set. For example, v1.2.1 and v1.2.2 follow v1.2.0.
+- **2.0.0 — major release:** increment MAJOR only for an intentional major/breaking change, not because a dependency uses version 2.
+
+Versions must always be compared numerically by their components. For example, v1.9.0 comes before v1.10.0, and v1.10.0 comes before v2.0.0. Never sort versions as plain text.
+
+The application version must match in package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json, the installer filename, Git tag and GitHub Release title. Dependency versions such as @tauri-apps/api 2.x remain independent.
 
 ## Sync modes and safety
 
 - **One-way Update:** copies new and changed files from Source to Destination. Destination-only files are never deleted.
 - **Two-way Update:** copies new files in either direction and propagates one-sided changes using SHA-256 history. Conflicting edits and possible one-sided deletions are protected rather than silently overwritten or removed.
-- Conflict resolution in the advanced release supports Manual (default), Keep Source, Keep Destination, and Keep Both.
+- Conflict resolution in v1.2.0 supports Manual (default), Keep Source, Keep Destination and Keep Both.
 - Source and destination cannot be identical or nested. Source symlinks are skipped and destination symlinks rejected. Two-way history is specific to this PC/user and folder pair; use one independent two-way scheduler per pair.
 
-## Advanced features in v1.1.5
+## v1.2.0 feature set
 
-- Sync Preview / Dry Run shows proposed additions, updates, conflicts and protected files without changing data.
-- Delete Protection prevents deletions from being propagated; destination-only files remain untouched.
-- Version Backup & Restore backs up destination files before replacement when enabled.
-- Automatic Network Recovery provides configurable retry count/delay. Interrupted copies retain durable 8 MiB checkpoints and resume from the last verified chunk.
-- Advanced conflict policies: Manual, Keep Source, Keep Destination, Keep Both.
-- Exclusion Rules support `*` and `?` wildcards, such as `*.tmp`, `*.log`, `node_modules` and `Thumbs.db`.
-- Sync History & Reports store JSONL run summaries and support CSV export.
-- Multiple Sync Profiles store independent paths, modes, intervals and policies.
-- Bandwidth Control supports an optional per-transfer KB/s cap; zero means unlimited.
-- Core features include manual and scheduled sync, local/SMB UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup, and persistent activity logs.
+1. **Sync Preview / Dry Run** — review proposed additions, updates, conflicts and protected files without changing either folder.
+2. **Delete Protection** — prevent deletions from being propagated; destination-only files remain untouched.
+3. **Version Backup & Restore** — back up destination files before replacement and restore a selected backup.
+4. **Automatic Network Recovery** — configurable retry count/delay and resumable 8 MiB SHA-256-verified transfer checkpoints.
+5. **Advanced Conflict Resolution** — Manual (default), Keep Source, Keep Destination or Keep Both.
+6. **Exclusion Rules** — wildcard * and ? matching for files/folders such as *.tmp, *.log, node_modules and Thumbs.db.
+7. **Sync History & Reports** — persistent JSONL run history and CSV export.
+8. **Multiple Sync Profiles** — named profiles with independent paths, modes, intervals and policies.
+9. **Bandwidth Control** — optional per-transfer KB/s cap; zero means unlimited.
+
+Core functionality also includes manual and scheduled synchronization, local folders and SMB/UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup and persistent activity logs.
 
 ## Build on Windows 10/11
 
-Requirements: Node.js 22, Rust stable/MSVC, Microsoft C++ Build Tools, WebView2 Runtime.
+Requirements: Node.js 22, Rust stable/MSVC, Microsoft C++ Build Tools and WebView2 Runtime.
 
 ```powershell
 npm install
@@ -50,8 +57,8 @@ npm run tauri -- dev
 npm run tauri -- build --bundles nsis
 ```
 
-Installer output: `src-tauri\target\release\bundle\nsis\`. GitHub Actions builds the Windows x64 NSIS installer.
+Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds the Windows x64 NSIS installer.
 
 ## Operational notes
 
-Backups, profiles and history are stored locally under `%LOCALAPPDATA%\FolderSync`; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
+Backups, profiles and history are stored locally under %LOCALAPPDATA%\FolderSync; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
