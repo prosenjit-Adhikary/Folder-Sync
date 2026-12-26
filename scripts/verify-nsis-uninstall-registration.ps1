@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $hookPath = Join-Path $PSScriptRoot '..\src-tauri\windows\installer-hooks.nsh'
 $hook = Get-Content -LiteralPath $hookPath -Raw
-$key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCTNAME}'
+$key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall${PRODUCTNAME}'
 $required = @(
     '!macro NSIS_HOOK_POSTINSTALL',
     'WriteRegStr SHCTX "' + $key + '" "DisplayName"',
