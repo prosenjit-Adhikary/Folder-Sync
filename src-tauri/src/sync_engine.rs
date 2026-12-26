@@ -321,14 +321,19 @@ fn overlaps(a:&Path,b:&Path)->bool{
         if let Some(rest)=child.strip_prefix(parent){if rest.starts_with('\\')||rest.starts_with('/'){return true;}}
     }false
 }
-pub fn validate(c:&SyncConfig)->Result<(PathBuf,PathBuf),String>{
-    if c.source.trim().is_empty()||c.destination.trim().is_empty(){return Err("Select both source and destination folders.".into());}
+pub fn validate_options(c:&SyncConfig)->Result<(),String>{
     if !(10..=86400).contains(&c.interval_secs){return Err("Sync interval must be between 10 and 86400 seconds.".into());}
     if !(1..=10).contains(&c.network_retries){return Err("Network retry attempts must be between 1 and 10.".into());}
     if !(1..=60).contains(&c.retry_delay_secs){return Err("Network retry delay must be between 1 and 60 seconds.".into());}
     if c.max_bandwidth_kbps>10_000_000{return Err("Bandwidth limit is too large.".into());}
     if c.exclusions.len()>100||c.exclusions.iter().any(|rule|rule.len()>256||rule.chars().any(|ch|ch.is_control())){return Err("Use at most 100 exclusion rules, each up to 256 printable characters.".into());}
-    if c.profile_name.trim().is_empty()||c.profile_name.len()>64{return Err("Invalid profile name.".into());}
+    if c.profile_name.trim().is_empty()||c.profile_name.len()>64||c.profile_name.chars().any(|ch|ch.is_control()){return Err("Invalid profile name.".into());}
+    Ok(())
+}
+
+pub fn validate(c:&SyncConfig)->Result<(PathBuf,PathBuf),String>{
+    if c.source.trim().is_empty()||c.destination.trim().is_empty(){return Err("Select both source and destination folders.".into());}
+    validate_options(c)?;
     let src=fs::canonicalize(c.source.trim()).map_err(|e|format!("Source folder unavailable: {e}"))?;
     if !src.is_dir(){return Err("Source path is not a directory.".into());}
     let input=PathBuf::from(c.destination.trim());
@@ -1089,6 +1094,28 @@ mod tests{
     impl Temp{fn new()->Self{let p=std::env::temp_dir().join(format!("foldersync-test-{}-{}",std::process::id(),ID.fetch_add(1,Ordering::Relaxed)));fs::create_dir_all(&p).unwrap();Self(p)}}
     impl Drop for Temp{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     fn cfg(a:&Path,b:&Path)->SyncConfig{SyncConfig{mode:SyncMode::OneWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60,profile_name:"Default".into(),conflict_policy:ConflictPolicy::Manual,exclusions:Vec::new(),network_retries:6,retry_delay_secs:5,max_bandwidth_kbps:0,delete_protection:true,version_backup:true}}
+    #[test]fn profile_options_can_be_saved_while_network_folders_are_offline(){
+        let config=SyncConfig{
+            mode:SyncMode::OneWay,
+            source:r"Z:\\offline-source".into(),
+            destination:r"\\\\server\\offline-share".into(),
+            use_sha256:true,
+            interval_secs:60,
+            profile_name:"Offline Office".into(),
+            conflict_policy:ConflictPolicy::Manual,
+            exclusions:Vec::new(),
+            network_retries:6,
+            retry_delay_secs:5,
+            max_bandwidth_kbps:0,
+            delete_protection:true,
+            version_backup:true,
+        };
+        assert!(validate_options(&config).is_ok());
+        let mut invalid=config;
+        invalid.retry_delay_secs=0;
+        assert!(validate_options(&invalid).is_err());
+    }
+
     #[test]fn csv_fields_escape_quotes_commas_and_newlines(){
         let value=serde_json::Value::String("office, \"north\"\nfolder".into());
         assert_eq!(csv_field(Some(&value)),"\"office, \"\"north\"\"\nfolder\"");

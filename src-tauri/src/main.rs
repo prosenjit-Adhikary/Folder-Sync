@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use std::{thread, time::Duration};
 use sync_engine::{
     SyncConfig, SyncSummary, BackupEntry, run_sync, preview_sync as build_preview, log_path,
-    save_config as persist_config, load_config as read_config, validate,
+    save_config as persist_config, load_config as read_config, validate, validate_options,
     list_profiles as read_profiles, save_profile as persist_profile, load_profile as read_profile,
     delete_profile as remove_profile, list_backups as read_backups,
     restore_backup as restore_saved_backup, export_sync_history as write_sync_history,
@@ -113,7 +113,7 @@ fn list_profiles() -> Result<Vec<String>, String> { read_profiles() }
 
 #[tauri::command]
 fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
-    validate(&config)?;
+    validate_options(&config)?;
     persist_profile(&name, &config)?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
     *latest = Some(config);
@@ -123,7 +123,7 @@ fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) ->
 #[tauri::command]
 fn load_profile(name: String, state: State<'_, AppState>) -> Result<SyncConfig, String> {
     let config = read_profile(&name)?;
-    validate(&config)?;
+    validate_options(&config)?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
     *latest = Some(config.clone());
     Ok(config)
