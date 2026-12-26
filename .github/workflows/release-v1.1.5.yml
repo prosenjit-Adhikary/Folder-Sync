@@ -1,11 +1,12 @@
-name: Publish Folder Sync v1.2.0
+name: Publish Folder Sync v1.1.5
 
 on:
   push:
     branches:
       - feature/v1.2.0-advanced-sync
     paths:
-      - '.github/workflows/release-v1.2.0.yml'
+      - '.github/workflows/release-v1.1.5.yml'
+      - 'docs/release-notes/v1.1.5.md'
       - 'src-tauri/src/**'
       - 'src-tauri/Cargo.toml'
       - 'src-tauri/tauri.conf.json'
@@ -21,17 +22,16 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Check whether v1.2.0 is already published
+      - name: Check whether v1.1.5 is already published
         id: existing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
-          if gh release view v1.2.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
-            target=$(gh api "repos/$REPOSITORY/git/ref/tags/v1.2.0" --jq '.object.sha')
+          if gh release view v1.1.5 --repo "$REPOSITORY" >/dev/null 2>&1; then
             echo "already_published=true" >> "$GITHUB_OUTPUT"
-            echo "Folder Sync v1.2.0 is already published at tag object $target. Leaving the published release and asset unchanged."
+            echo "Folder Sync v1.1.5 already exists; leaving the published asset unchanged."
           else
             echo "already_published=false" >> "$GITHUB_OUTPUT"
           fi
@@ -58,10 +58,10 @@ jobs:
             fi
             sleep 15
           done
-          echo "Timed out waiting for Windows build."
+          echo "Timed out waiting for exact-head Windows build."
           exit 1
 
-      - name: Download installer artifact
+      - name: Download exact-build installer artifact
         if: steps.existing.outputs.already_published != 'true'
         uses: actions/download-artifact@v4
         with:
@@ -71,7 +71,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ steps.build.outputs.run_id }}
 
-      - name: Publish verified installer
+      - name: Publish verified v1.1.5 installer
         if: steps.existing.outputs.already_published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -82,8 +82,8 @@ jobs:
           shopt -s nullglob
           files=(release-assets/*.exe)
           (( ${#files[@]} == 1 )) || { echo "Expected exactly one installer."; exit 1; }
-          if gh release view v1.2.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v1.2.0 was created concurrently; refusing to overwrite it."
+          if gh release view v1.1.5 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v1.1.5 was created concurrently; refusing to overwrite it."
             exit 1
           fi
-          gh release create v1.2.0 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.2.0" --notes "Windows x64 installer. Adds Sync Preview, delete protection, version backup and restore, configurable network retry/resume, advanced two-way conflict policies, exclusion rules, sync history with CSV export, multiple profiles, and bandwidth control. Preserves 8 MiB resumable SHA-256-verified transfer checkpoints. Real SMB outage testing remains environment-dependent."
+          gh release create v1.1.5 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.1.5" --notes-file docs/release-notes/v1.1.5.md --latest
