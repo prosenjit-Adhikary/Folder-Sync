@@ -95,7 +95,7 @@ jobs:
             exit 1
           }
           test -s "${files[0]}"
-          sha256sum "${files[0]}" | tee release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum "$(basename "${files[0]}")" > SHA256SUMS.txt)
           gh release create v1.3.0 "${files[0]}" release-assets/SHA256SUMS.txt \
             --repo "$REPOSITORY" \
             --target "$TARGET_SHA" \
