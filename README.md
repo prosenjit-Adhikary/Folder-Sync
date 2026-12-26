@@ -1,30 +1,57 @@
 # Folder Sync
 
-Windows desktop folder synchronization built with Rust + Tauri v2. The application **Made by Prosenjit Adhikary**.
+Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
 
-## Download
+## Recommended download
 
-**Folder Sync v1.0.0 is released.** Download the Windows 10/11 64-bit installer from the [GitHub Release page](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.0.0), or download [Folder.Sync_1.0.0_x64-setup.exe](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.0.0/Folder.Sync_1.0.0_x64-setup.exe) directly.
+**Recommended sequential release: [Folder Sync v1.1.5](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.1.5).**
 
-## Sync modes
+The v1.1.5 installer contains the advanced feature set: Sync Preview, deletion protection, version backup/restore, retry and resumable transfer, conflict policies, exclusion rules, sync history/CSV export, multiple profiles and bandwidth control. It also includes the core one-way/two-way sync functionality.
 
-- **One-way Update:** copies new and changed files from Source to Destination. Destination-only files are left untouched. SHA-256 content comparison can be enabled or disabled.
-- **Two-way Update:** copies new files in either direction and propagates a change from the side that changed since the last successful sync. SHA-256 is always used with a saved baseline so the app can distinguish one-sided edits from conflicting edits.
-- If the same file changed differently on both sides, or a previously synchronized file is missing on one side, the app reports a conflict and does not overwrite the remaining copy. Deletions are not propagated in either mode.
-- The two-way baseline is stored in the current Windows user's %LOCALAPPDATA%\FolderSync\state directory. It is specific to this PC/user and this folder pair. For a folder pair, run one Folder Sync instance from one PC; do not run independent two-way schedulers from multiple PCs against the same pair.
+> **Version-number correction:** the same advanced feature set was first published by mistake under the v1.2.0 label. That old release is retained for existing links but is superseded. Download v1.1.5 for the correctly numbered package. There is no Folder Sync v2.0.0 release.
 
-Other features: manual and configurable automatic sync (10 seconds to 24 hours); local folders or SMB/UNC destinations (for example, \\ServerName\SharedFolder); temporary-file copies and safe replacement/rollback; retries; live and persistent logs; system tray; close-to-tray; optional Windows sign-in startup; saved settings; compact resizable window.
+## Version history and package contents
+
+See **[Release History](docs/RELEASE-HISTORY.md)** for the ordered version list and features included in each downloadable installer. Every GitHub Release page also contains its own feature notes before the download asset.
+
+- **v1.1.5** — recommended corrected release; advanced sync and safety features.
+- **v1.1.4** — resumable 8 MiB transfer checkpoints, restart recovery and safe replacement.
+- **v1.1.3** — no official release/tag was published.
+- **v1.1.2, v1.1.1, v1.1.0, v1.0.0** — earlier packages with their own feature and fix history.
+- **v1.2.0** — superseded/misnumbered historical release; see the warning above.
+
+## Sync modes and safety
+
+- **One-way Update:** copies new and changed files from Source to Destination. Destination-only files are never deleted.
+- **Two-way Update:** copies new files in either direction and propagates one-sided changes using SHA-256 history. Conflicting edits and possible one-sided deletions are protected rather than silently overwritten or removed.
+- Conflict resolution in the advanced release supports Manual (default), Keep Source, Keep Destination, and Keep Both.
+- Source and destination cannot be identical or nested. Source symlinks are skipped and destination symlinks rejected. Two-way history is specific to this PC/user and folder pair; use one independent two-way scheduler per pair.
+
+## Advanced features in v1.1.5
+
+- Sync Preview / Dry Run shows proposed additions, updates, conflicts and protected files without changing either folder.
+- Delete Protection prevents deletions from being propagated; destination-only files remain untouched.
+- Version Backup & Restore backs up destination files before replacement when enabled.
+- Automatic Network Recovery provides configurable retry count/delay. Interrupted copies retain durable 8 MiB checkpoints and resume from the last verified chunk.
+- Advanced conflict policies: Manual, Keep Source, Keep Destination, Keep Both.
+- Exclusion Rules support `*` and `?` wildcards, such as `*.tmp`, `*.log`, `node_modules` and `Thumbs.db`.
+- Sync History & Reports store JSONL run summaries and support CSV export.
+- Multiple Sync Profiles store independent paths, modes, intervals and policies.
+- Bandwidth Control supports an optional per-transfer KB/s cap; zero means unlimited.
+- Core features include manual and scheduled sync, local/SMB UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup and persistent activity logs.
 
 ## Build on Windows 10/11
 
 Requirements: Node.js 22, Rust stable/MSVC, Microsoft C++ Build Tools, WebView2 Runtime.
 
-    npm install
-    npm run tauri -- dev
-    npm run tauri -- build --bundles nsis
+```powershell
+npm install
+npm run tauri -- dev
+npm run tauri -- build --bundles nsis
+```
 
-Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds the installer and uploads the Folder-Sync-Windows-Installer artifact.
+Installer output: `src-tauri\target\release\bundle\nsis\`. GitHub Actions builds the Windows x64 NSIS installer.
 
-Safety: source and destination cannot be identical or nested. Source symlinks are skipped and destination symlinks rejected. Two-way history must remain available for reliable change/conflict detection; if the history file is lost, the next two-way sync treats files already present on both sides with different contents as conflicts. SMB backup-rename fallback is recoverable, but not atomic on every server/filesystem. Use UNC paths and a Windows account with share access.
+## Operational notes
 
-Read PROGRESS.md and RESUME.md before continuing work.
+Backups, profiles and history are stored locally under `%LOCALAPPDATA%\FolderSync`; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
