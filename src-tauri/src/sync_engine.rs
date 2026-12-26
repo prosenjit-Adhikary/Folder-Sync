@@ -394,18 +394,21 @@ fn is_internal_sync_artifact(path:&Path)->bool{
 }
 
 fn wildcard_match(pattern:&str,text:&str)->bool{
-    let p=pattern.to_ascii_lowercase().replace('\\',"/");
-    let t=text.to_ascii_lowercase().replace('\\',"/");
+    // Match Unicode scalar values rather than UTF-8 bytes so '?' means one
+    // visible character for both ASCII and non-ASCII Windows filenames.
+    let p=pattern.to_lowercase().replace('\\',"/");
+    let t=text.to_lowercase().replace('\\',"/");
+    let pattern_chars=p.chars().collect::<Vec<_>>();
+    let text_chars=t.chars().collect::<Vec<_>>();
     let (mut pi,mut ti,mut star,mut retry)=(0usize,0usize,None,0usize);
-    let pb=p.as_bytes();let tb=t.as_bytes();
-    while ti<tb.len(){
-        if pi<pb.len()&&(pb[pi]==b'?'||pb[pi]==tb[ti]){pi+=1;ti+=1;}
-        else if pi<pb.len()&&pb[pi]==b'*'{star=Some(pi);pi+=1;retry=ti;}
+    while ti<text_chars.len(){
+        if pi<pattern_chars.len()&&(pattern_chars[pi]=='?'||pattern_chars[pi]==text_chars[ti]){pi+=1;ti+=1;}
+        else if pi<pattern_chars.len()&&pattern_chars[pi]=='*'{star=Some(pi);pi+=1;retry=ti;}
         else if let Some(star_index)=star{pi=star_index+1;retry+=1;ti=retry;}
         else{return false;}
     }
-    while pi<pb.len()&&pb[pi]==b'*'{pi+=1;}
-    pi==pb.len()
+    while pi<pattern_chars.len()&&pattern_chars[pi]=='*'{pi+=1;}
+    pi==pattern_chars.len()
 }
 fn is_excluded_relative(relative:&Path,rules:&[String])->bool{
     let normalized=relative.to_string_lossy().replace('\\',"/");
@@ -1331,9 +1334,10 @@ mod tests{
         fs::write(b.join("only-destination.txt"),b"keep").unwrap();
         let result=run_sync(&cfg(&a,&b),&t.0.join("log"));assert!(b.join("only-destination.txt").exists());assert_eq!(result.protected,1);
     }
-    #[test]fn wildcard_rules_match_basename_and_nested_paths(){
+    #[test]fn wildcard_rules_match_basename_nested_paths_and_unicode_characters(){
         assert!(is_excluded_relative(Path::new("dir/cache.tmp"),&["*.tmp".into()]));
         assert!(is_excluded_relative(Path::new("node_modules/pkg/index.js"),&["node_modules".into()]));
+        assert!(wildcard_match("?.txt","é.txt"));
         assert!(!is_excluded_relative(Path::new("src/main.rs"),&["*.tmp".into()]));
     }
 

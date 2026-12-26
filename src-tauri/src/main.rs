@@ -83,9 +83,7 @@ fn stop_auto_sync(state: State<'_, AppState>) -> String {
 
 #[tauri::command]
 fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
-    if !(10..=86_400).contains(&config.interval_secs) {
-        return Err("Interval must be between 10 and 86400 seconds.".into());
-    }
+    validate_options(&config)?;
     persist_config(&config)?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
     *latest = Some(config);
