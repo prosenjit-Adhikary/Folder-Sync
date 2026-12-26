@@ -2,24 +2,24 @@
 
 Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
 
-## Latest release — v1.2.0
+## Latest release — v1.3.0
 
-**[Download Folder Sync v1.2.0 — Windows x64 installer](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.2.0/Folder.Sync_1.2.0_x64-setup.exe)** · [Release notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.2.0)
+**[Download Folder Sync v1.3.0 — Windows x64 installer](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
 
-v1.2.0 is the current feature release. It includes the established one-way/two-way synchronization features plus Sync Preview, Delete Protection, Version Backup & Restore, Automatic Network Recovery, advanced conflict policies, exclusion rules, sync history/CSV, multiple profiles and bandwidth control.
+v1.3.0 is the current feature release. It includes all v1.2.0 sync features plus user-uploaded picture themes, persistent theme restore/removal, optional password-protected Windows uninstall, a fixed non-maximizable app window and hardened picture/asset handling.
 
 ## Release history
 
 See [Release History](docs/RELEASE-HISTORY.md) for the complete version-by-version list, package features and direct installer links. The list is sorted by numeric semantic version, not alphabetically or by text.
 
-Published packages currently run from v1.0.0 through v1.2.0. There is no official v1.1.3 or v1.1.5 package. Do not use the Tauri dependency version (2.x) as the Folder Sync application version.
+Published packages currently run from v1.0.0 through v1.3.0. There is no official v1.1.3 or v1.1.5 package. Do not use the Tauri dependency version (2.x) as the Folder Sync application version.
 
 ## Version numbering policy
 
 Folder Sync uses three-part semantic versions: MAJOR.MINOR.PATCH.
 
-- **1.x.0 — feature release:** increment MINOR when a new user-facing feature or a substantial new capability is added. Example: v1.2.0; the next feature release after it will be v1.3.0.
-- **1.x.y — bug-fix release:** increment PATCH for bug fixes, stability fixes and small corrections without introducing a new feature set. For example, v1.2.1 and v1.2.2 follow v1.2.0.
+- **1.x.0 — feature release:** increment MINOR when a new user-facing feature or a substantial new capability is added. Example: v1.2.0 → v1.3.0.
+- **1.x.y — bug-fix release:** increment PATCH for bug fixes, stability fixes and small corrections without introducing a new feature set. For example, v1.2.1 and v1.2.2 are patch-only updates on the v1.2 line; patches for v1.3.0 use v1.3.1, v1.3.2 and so on.
 - **2.0.0 — major release:** increment MAJOR only for an intentional major/breaking change, not because a dependency uses version 2.
 
 Versions must always be compared numerically by their components. For example, v1.9.0 comes before v1.10.0, and v1.10.0 comes before v2.0.0. Never sort versions as plain text.
@@ -30,10 +30,10 @@ The application version must match in package.json, src-tauri/Cargo.toml, src-ta
 
 - **One-way Update:** copies new and changed files from Source to Destination. Destination-only files are never deleted.
 - **Two-way Update:** copies new files in either direction and propagates one-sided changes using SHA-256 history. Conflicting edits and possible one-sided deletions are protected rather than silently overwritten or removed.
-- Conflict resolution in v1.2.0 supports Manual (default), Keep Source, Keep Destination and Keep Both.
+- Conflict resolution supports Manual (default), Keep Source, Keep Destination and Keep Both.
 - Source and destination cannot be identical or nested. Source symlinks are skipped and destination symlinks rejected. Two-way history is specific to this PC/user and folder pair; use one independent two-way scheduler per pair.
 
-## v1.2.0 feature set
+## v1.2.0 feature set (retained)
 
 1. **Sync Preview / Dry Run** — review proposed additions, updates, conflicts and protected files without changing either folder.
 2. **Delete Protection** — prevent deletions from being propagated; destination-only files remain untouched.
@@ -44,6 +44,14 @@ The application version must match in package.json, src-tauri/Cargo.toml, src-ta
 7. **Sync History & Reports** — persistent JSONL run history and CSV export.
 8. **Multiple Sync Profiles** — named profiles with independent paths, modes, intervals and policies.
 9. **Bandwidth Control** — optional per-transfer KB/s cap; zero means unlimited.
+
+## v1.3.0 additions
+
+1. **Picture Theme** — upload PNG, JPG/JPEG or WebP as a persistent app background; restore it on launch or remove it.
+2. **Password-protected Windows uninstall** — optional salted PBKDF2-HMAC-SHA256 password; current password required to change/remove it; manual uninstall is blocked on wrong password or Cancel.
+3. **Update compatibility** — normal application update mode bypasses the uninstall password prompt.
+4. **Fixed window** — maximize disabled so the background image remains aligned with the native app window.
+5. **Image and asset hardening** — 12 MiB upload limit, 10,000 px per side / 20 MP limit, full image decode verification and a scoped local asset protocol.
 
 Core functionality also includes manual and scheduled synchronization, local folders and SMB/UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup and persistent activity logs.
 
@@ -58,6 +66,10 @@ npm run tauri -- build --bundles nsis
 ```
 
 Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds the Windows x64 NSIS installer.
+
+## Windows acceptance note
+
+The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperability and NSIS packaging. It does not replace interactive checks on a user's own PC. Verify picture upload/restart/removal, password set/change/remove, correct-password uninstall, wrong-password/Cancel blocking and in-place update behaviour on Windows 10/11. The uninstall password is a local-user prompt, not a tamper-proof barrier against a local administrator.
 
 ## Operational notes
 
