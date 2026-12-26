@@ -14,9 +14,7 @@
   ${If} $PassiveMode = 1
     Goto fs_uninstall_password_blocked
   ${EndIf}
-  ${If} ${Silent}
-    Goto fs_uninstall_password_blocked
-  ${EndIf}
+  IfSilent fs_uninstall_password_blocked 0
 
   IfFileExists "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0 fs_uninstall_password_blocked
   ClearErrors
@@ -30,4 +28,12 @@ fs_uninstall_password_blocked:
   Quit
 
 fs_uninstall_password_done:
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Remove only the uninstall password record; leave other user data intact.
+  ${If} $UpdateMode <> 1
+    Delete "$LOCALAPPDATA\FolderSync\uninstall-password.ini"
+    RMDir "$LOCALAPPDATA\FolderSync"
+  ${EndIf}
 !macroend
