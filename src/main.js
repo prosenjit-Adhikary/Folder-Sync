@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
@@ -251,6 +251,94 @@ $("clearLogs").onclick = () => {
   $("logs").append(paragraph);
 };
 
+
+function applyBackgroundImage(path) {
+  const assetUrl = convertFileSrc(path);
+  document.documentElement.style.setProperty("--user-background-image", "url(" + JSON.stringify(assetUrl) + ")");
+  $("backgroundStatus").textContent = "Custom picture applied";
+}
+async function loadBackgroundImage() {
+  const path = await invoke("get_background_image");
+  if (path) applyBackgroundImage(path);
+  else {
+    document.documentElement.style.removeProperty("--user-background-image");
+    $("backgroundStatus").textContent = "Using the default theme";
+  }
+}
+$("uploadBackground").onclick = async () => {
+  try {
+    const selected = await open({
+      title: "Choose a background picture",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] }]
+    });
+    if (typeof selected !== "string") return;
+    $("backgroundStatus").textContent = "Importing picture...";
+    const savedPath = await invoke("set_background_image", { path: selected });
+    applyBackgroundImage(savedPath);
+    log(["Custom picture theme applied and saved on this PC."]);
+  } catch (error) {
+    $("backgroundStatus").textContent = "Could not apply picture";
+    log(["THEME ERROR: " + error]);
+  }
+};
+$("clearBackground").onclick = async () => {
+  try {
+    await invoke("clear_background_image");
+    document.documentElement.style.removeProperty("--user-background-image");
+    $("backgroundStatus").textContent = "Using the default theme";
+    log(["Custom picture theme removed."]);
+  } catch (error) {
+    log(["THEME ERROR: " + error]);
+  }
+};
+async function refreshUninstallPasswordStatus() {
+  const enabled = await invoke("uninstall_password_enabled");
+  $("currentPasswordWrap").hidden = !enabled;
+  $("removeUninstallPassword").disabled = !enabled;
+  $("uninstallStatus").textContent = enabled ? "Password protection enabled" : "No password set";
+}
+$("saveUninstallPassword").onclick = async () => {
+  const currentPassword = $("currentUninstallPassword").value;
+  const newPassword = $("newUninstallPassword").value;
+  const confirmation = $("confirmUninstallPassword").value;
+  try {
+    await invoke("set_uninstall_password", {
+      currentPassword: currentPassword || null,
+      newPassword,
+      confirmation
+    });
+    $("currentUninstallPassword").value = "";
+    $("newUninstallPassword").value = "";
+    $("confirmUninstallPassword").value = "";
+    await refreshUninstallPasswordStatus();
+    log(["Windows uninstall password saved."]);
+  } catch (error) {
+    $("uninstallStatus").textContent = "Password update failed";
+    log(["UNINSTALL PASSWORD ERROR: " + error]);
+  }
+};
+$("removeUninstallPassword").onclick = async () => {
+  const currentPassword = $("currentUninstallPassword").value;
+  if (!currentPassword) {
+    $("uninstallStatus").textContent = "Enter the current password first";
+    return;
+  }
+  if (!confirm("Remove the password required by the Windows uninstaller?")) return;
+  try {
+    await invoke("remove_uninstall_password", { currentPassword });
+    $("currentUninstallPassword").value = "";
+    $("newUninstallPassword").value = "";
+    $("confirmUninstallPassword").value = "";
+    await refreshUninstallPasswordStatus();
+    log(["Windows uninstall password removed."]);
+  } catch (error) {
+    $("uninstallStatus").textContent = "Password removal failed";
+    log(["UNINSTALL PASSWORD ERROR: " + error]);
+  }
+};
+
 async function init() {
   try {
     await resizePanels();
@@ -265,6 +353,10 @@ async function init() {
   } catch (error) {
     updateModeUi(); log(["WARN: Settings could not be loaded: " + error]);
   }
+  try { await loadBackgroundImage(); }
+  catch (error) { $("backgroundStatus").textContent = "Saved picture unavailable"; log(["THEME WARN: " + error]); }
+  try { await refreshUninstallPasswordStatus(); }
+  catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
   await listen("sync-update", async event => {
     summary(event.payload, "Automatic sync");
     try { await loadBackups(""); } catch (_) {}
