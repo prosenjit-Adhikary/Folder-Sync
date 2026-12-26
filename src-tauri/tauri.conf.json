@@ -50,6 +50,9 @@
         "installMode": "currentUser",
         "installerHooks": "windows/installer-hooks.nsh"
       }
-    }
+    },
+    "resources": [
+      "resources/uninstall-password-check.ps1"
+    ]
   }
 }
