@@ -1,0 +1,63 @@
+name: Publish Folder Sync v1.1.4
+on:
+  push:
+    branches: [feature/windows-folder-sync]
+    paths:
+      - '.github/workflows/release-v1.1.4.yml'
+      - 'src-tauri/src/**'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/tauri.conf.json'
+      - 'package.json'
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for exact Windows build
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          for attempt in {1..80}; do
+            run=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=100" --jq '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | first // empty')
+            if [[ -n "$run" ]]; then
+              status=$(jq -r '.status' <<< "$run")
+              conclusion=$(jq -r '.conclusion // ""' <<< "$run")
+              if [[ "$status" == "completed" ]]; then
+                [[ "$conclusion" == "success" ]] || { echo "Windows build failed: $conclusion"; exit 1; }
+                echo "run_id=$(jq -r '.id' <<< "$run")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for Windows build."
+          exit 1
+      - name: Download installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.build.outputs.run_id }}
+      - name: Publish verified installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          (( ${#files[@]} == 1 )) || { echo "Expected exactly one installer."; exit 1; }
+          if gh release view v1.1.4 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v1.1.4 already exists; refusing overwrite."
+            exit 1
+          fi
+          gh release create v1.1.4 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.1.4" --notes "Windows x64 installer. Fixed-size native desktop UI. Restores the missing Windows Registry dependency and adds resumable 8 MiB chunk transfers with durable SHA-256-verified checkpoints, restart recovery and safe final replacement. One-way and two-way safeguards retained."

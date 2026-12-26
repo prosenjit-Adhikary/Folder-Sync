@@ -1,31 +1,62 @@
 use chrono::Local;
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions},io::{self,Read,Write},path::{Component,Path,PathBuf},thread,time::Duration};
+use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions},io::{self,Read,Seek,SeekFrom,Write},path::{Component,Path,PathBuf},thread,time::{Duration,Instant,UNIX_EPOCH}};
 use walkdir::WalkDir;
-use crate::win_replace::replace_file_safely;
+use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 
-const RETRIES:u32=3;
-const RETRY_DELAY:Duration=Duration::from_secs(5);
+const RESUME_CHUNK_SIZE:usize=8*1024*1024;
+const MAX_SUMMARY_LOG_LINES:usize=1200;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+static PROFILE_STORE_GATE:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum SyncMode{OneWay,TwoWay}
 impl Default for SyncMode{fn default()->Self{Self::OneWay}}
 
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum ConflictPolicy{Manual,KeepSource,KeepDestination,KeepBoth}
+impl Default for ConflictPolicy{fn default()->Self{Self::Manual}}
+
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct SyncConfig{
     #[serde(default)] pub mode:SyncMode,
     pub source:String,pub destination:String,
     #[serde(default="default_hash")] pub use_sha256:bool,
-    #[serde(default="default_interval")] pub interval_secs:u64
+    #[serde(default="default_interval")] pub interval_secs:u64,
+    #[serde(default="default_profile_name")] pub profile_name:String,
+    #[serde(default)] pub conflict_policy:ConflictPolicy,
+    #[serde(default)] pub exclusions:Vec<String>,
+    #[serde(default="default_retries")] pub network_retries:u32,
+    #[serde(default="default_retry_delay")] pub retry_delay_secs:u64,
+    #[serde(default)] pub max_bandwidth_kbps:u64,
+    #[serde(default="default_true")] pub delete_protection:bool,
+    #[serde(default="default_true")] pub version_backup:bool
 }
 fn default_hash()->bool{true}
 fn default_interval()->u64{60}
+fn default_profile_name()->String{"Default".into()}
+fn default_retries()->u32{6}
+fn default_retry_delay()->u64{5}
+fn default_true()->bool{true}
 
 #[derive(Debug,Clone,Default,Serialize)]
-pub struct SyncSummary{pub copied:usize,pub skipped:usize,pub errors:usize,pub logs:Vec<String>}
+pub struct SyncSummary{
+    pub copied:usize,pub skipped:usize,pub errors:usize,pub planned:usize,
+    pub conflicts:usize,pub protected:usize,pub logs:Vec<String>
+}
+
+#[derive(Debug,Clone,Serialize,Deserialize)]
+pub struct BackupEntry{pub id:String,pub original_path:String,pub created_at:String,pub size:u64}
+#[derive(Debug,Serialize,Deserialize)]
+struct StoredBackup{
+    entry:BackupEntry,
+    backup_file:String,
+    #[serde(default)]
+    sha256:String,
+}
 
 pub fn log_path()->PathBuf{
     let mut p=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -34,6 +65,154 @@ pub fn log_path()->PathBuf{
 pub fn config_path()->PathBuf{
     let mut p=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     p.push("FolderSync");p.push("config.json");p
+}
+fn app_data_path()->PathBuf{std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("FolderSync")}
+fn profiles_path()->PathBuf{app_data_path().join("profiles.json")}
+fn backups_path()->PathBuf{app_data_path().join("backups")}
+fn history_path()->PathBuf{app_data_path().join("sync_history.jsonl")}
+
+pub fn list_profiles()->Result<Vec<String>,String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
+    let path=profiles_path();
+    let data=match fs::read(&path){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(Vec::new()),Err(e)=>return Err(e.to_string())};
+    let profiles:BTreeMap<String,SyncConfig>=serde_json::from_slice(&data).map_err(|e|format!("Invalid profile store: {e}"))?;
+    Ok(profiles.keys().cloned().collect())
+}
+pub fn save_profile(name:&str,config:&SyncConfig)->Result<(),String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
+    let name=name.trim();
+    if name.is_empty()||name.len()>64||name.chars().any(|c|c.is_control()){return Err("Profile name must be 1-64 printable characters.".into());}
+    let path=profiles_path();
+    let mut profiles:BTreeMap<String,SyncConfig>=match fs::read(&path){
+        Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|format!("Invalid profile store: {e}"))?,
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>BTreeMap::new(),Err(e)=>return Err(e.to_string())
+    };
+    let mut saved=config.clone();saved.profile_name=name.to_string();profiles.insert(name.to_string(),saved);
+    let parent=path.parent().ok_or("Invalid profile path")?;fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+    let temporary=parent.join(format!("profiles-{}.tmp",std::process::id()));
+    let bytes=serde_json::to_vec_pretty(&profiles).map_err(|e|e.to_string())?;
+    let mut output=OpenOptions::new().write(true).create(true).truncate(true).open(&temporary).map_err(|e|e.to_string())?;
+    output.write_all(&bytes).map_err(|e|e.to_string())?;
+    output.sync_all().map_err(|e|e.to_string())?;
+    drop(output);
+    match replace_file_safely(&temporary,&path){Ok(())=>Ok(()),Err(e)=>{let _=remove_if_exists(&temporary);Err(e.to_string())}}
+}
+pub fn load_profile(name:&str)->Result<SyncConfig,String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
+    let bytes=fs::read(profiles_path()).map_err(|e|e.to_string())?;
+    let profiles:BTreeMap<String,SyncConfig>=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+    profiles.get(name).cloned().ok_or_else(||format!("Profile not found: {name}"))
+}
+pub fn delete_profile(name:&str)->Result<(),String>{
+    let _guard=PROFILE_STORE_GATE.lock().map_err(|error|format!("Profile store lock failed: {error}"))?;
+    let path=profiles_path();let bytes=fs::read(&path).map_err(|e|e.to_string())?;
+    let mut profiles:BTreeMap<String,SyncConfig>=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+    if profiles.remove(name).is_none(){return Err(format!("Profile not found: {name}"));}
+    let parent=path.parent().ok_or("Invalid profile path")?;
+    let temporary=parent.join(format!("profiles-delete-{}.tmp",std::process::id()));
+    let result=(||{
+        let mut output=OpenOptions::new().write(true).create(true).truncate(true).open(&temporary)?;
+        output.write_all(&serde_json::to_vec_pretty(&profiles).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;
+        output.sync_all()?;
+        drop(output);
+        replace_file_safely(&temporary,&path)
+    })();
+    if result.is_err(){let _=remove_if_exists(&temporary);}
+    result.map_err(|e|e.to_string())
+}
+fn validate_backup_file(stored:&StoredBackup,path:&Path,verify_hash:bool)->io::Result<()>{
+    let metadata=fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink()||!metadata.is_file(){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"Backup is not a regular file"));
+    }
+    if metadata.len()!=stored.entry.size{
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Backup size does not match its manifest"));
+    }
+    if verify_hash&&!stored.sha256.is_empty(){
+        let actual=hex::encode(hash_file(path)?);
+        if actual!=stored.sha256{
+            return Err(io::Error::new(io::ErrorKind::InvalidData,"Backup SHA-256 verification failed"));
+        }
+    }
+    Ok(())
+}
+
+pub fn list_backups()->Result<Vec<BackupEntry>,String>{
+    let root=backups_path();let mut entries=Vec::new();
+    let dir=match fs::read_dir(&root){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(entries),Err(e)=>return Err(e.to_string())};
+    for item in dir{
+        let item=item.map_err(|e|e.to_string())?;let path=item.path();
+        if path.extension().and_then(|v|v.to_str())!=Some("json"){continue;}
+        let bytes=fs::read(path).map_err(|e|e.to_string())?;
+        if let Ok(stored)=serde_json::from_slice::<StoredBackup>(&bytes){
+            if stored.entry.id.is_empty()
+                ||stored.entry.id.len()>80
+                ||!stored.entry.id.chars().all(|c|c.is_ascii_alphanumeric()||c=='-')
+                ||stored.backup_file!=format!("{}.bak",stored.entry.id)
+            {continue;}
+            let backup_path=root.join(&stored.backup_file);
+            if validate_backup_file(&stored,&backup_path,false).is_ok(){entries.push(stored.entry);}
+        }
+    }
+    entries.sort_by(|a,b|b.created_at.cmp(&a.created_at));Ok(entries)
+}
+pub fn restore_backup(id:&str)->Result<String,String>{
+    if id.is_empty()||id.len()>80||!id.chars().all(|c|c.is_ascii_alphanumeric()||c=='-'){return Err("Invalid backup identifier.".into());}
+    let root=backups_path();let bytes=fs::read(root.join(format!("{id}.json"))).map_err(|e|e.to_string())?;
+    let stored:StoredBackup=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+    if stored.entry.id!=id||stored.backup_file!=format!("{id}.bak"){return Err("Backup metadata failed validation.".into());}
+    let backup=root.join(&stored.backup_file);
+    validate_backup_file(&stored,&backup,true).map_err(|e|format!("Backup integrity check failed: {e}"))?;
+    let destination=PathBuf::from(&stored.entry.original_path);
+    let parent=destination.parent().ok_or("Original destination has no parent")?;
+    fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+    let temporary=parent.join(format!(".folder-sync-internal-restore-{id}.tmp"));
+    let result=(||{
+        let mut input=File::open(&backup).map_err(|e|e.to_string())?;
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|e|e.to_string())?;
+        io::copy(&mut input,&mut output).map_err(|e|e.to_string())?;output.sync_all().map_err(|e|e.to_string())?;drop(output);
+        if destination.exists(){backup_existing_file(&destination).map_err(|e|e.to_string())?;}
+        replace_file_safely(&temporary,&destination).map_err(|e|e.to_string())?;
+        Ok(format!("Restored {} from backup {}.",destination.display(),id))
+    })();
+    if result.is_err(){let _=remove_if_exists(&temporary);}result
+}
+fn csv_field(value:Option<&serde_json::Value>)->String{
+    let mut text=match value{
+        Some(serde_json::Value::String(value))=>value.clone(),
+        Some(serde_json::Value::Null)|None=>String::new(),
+        Some(value)=>value.to_string(),
+    };
+    if matches!(value,Some(serde_json::Value::String(_)))
+        &&matches!(text.trim_start().chars().next(),Some('='|'+'|'-'|'@'|'\t'|'\r'))
+    {
+        // Quoting alone does not prevent spreadsheet formula execution.
+        text.insert(0,'\'');
+    }
+    format!("\"{}\"",text.replace('"',"\"\""))
+}
+
+fn sync_history_csv(content:&str)->String{
+    let mut output=String::from("timestamp,profile,mode,copied,skipped,errors,planned,conflicts,protected\n");
+    for line in content.lines(){
+        let Ok(v)=serde_json::from_str::<serde_json::Value>(line) else{continue;};
+        let fields=["timestamp","profile","mode","copied","skipped","errors","planned","conflicts","protected"];
+        let row=fields.iter().map(|key|csv_field(v.get(*key))).collect::<Vec<_>>().join(",");
+        output.push_str(&row);output.push('\n');
+    }
+    output
+}
+
+pub fn export_sync_history()->Result<String,String>{
+    let content=match fs::read_to_string(history_path()){
+        Ok(value)=>value,
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>String::new(),
+        Err(error)=>return Err(error.to_string()),
+    };
+    let target=app_data_path().join("sync-history.csv");
+    let output=sync_history_csv(&content);
+    fs::create_dir_all(app_data_path()).map_err(|e|e.to_string())?;
+    fs::write(&target,output).map_err(|e|e.to_string())?;Ok(target.to_string_lossy().to_string())
 }
 pub fn load_config()->Result<Option<SyncConfig>,String>{
     match fs::read_to_string(config_path()){
@@ -45,17 +224,89 @@ pub fn load_config()->Result<Option<SyncConfig>,String>{
 pub fn save_config(c:&SyncConfig)->Result<(),String>{
     let p=config_path();let parent=p.parent().ok_or("Invalid settings path")?;
     fs::create_dir_all(parent).map_err(|e|e.to_string())?;
-    let tmp=parent.join(format!("config-{}.tmp",std::process::id()));
+    let id=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let tmp=parent.join(format!("config-{}-{id}.tmp",std::process::id()));
     let data=serde_json::to_vec_pretty(c).map_err(|e|e.to_string())?;
-    fs::write(&tmp,data).map_err(|e|e.to_string())?;
-    match fs::rename(&tmp,&p){
-        Ok(())=>Ok(()),
-        Err(e)=>{let _=fs::remove_file(&p);fs::rename(&tmp,&p).map_err(|_|e.to_string())}
+    let result=(||{
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        output.write_all(&data)?;
+        output.sync_all()?;
+        drop(output);
+        replace_file_safely(&tmp,&p)
+    })();
+    if result.is_err(){let _=remove_if_exists(&tmp);}
+    result.map_err(|e|e.to_string())
+}
+fn backup_existing_file(destination:&Path)->io::Result<()>{
+    let metadata=match fs::symlink_metadata(destination){
+        Ok(value)=>value,Err(error) if error.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(error)=>return Err(error)
+    };
+    if metadata.file_type().is_symlink()||!metadata.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidInput,"Refusing to back up a non-regular destination file"));}
+    let root=backups_path();fs::create_dir_all(&root)?;
+    let counter=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let id=format!("{}-{counter}",Local::now().format("%Y%m%d%H%M%S%3f"));
+    let backup_file=format!("{id}.bak");let backup_path=root.join(&backup_file);
+    let mut input=File::open(destination)?;
+    let opened_metadata=input.metadata()?;
+    if !opened_metadata.is_file()||opened_metadata.len()!=metadata.len(){
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Destination changed before backup could start"));
+    }
+    let mut output=OpenOptions::new().write(true).create_new(true).open(&backup_path)?;
+    let copied_hash=(||{
+        let mut hasher=Sha256::new();
+        let mut copied=0u64;
+        let mut buffer=[0u8;65536];
+        loop{
+            let count=input.read(&mut buffer)?;
+            if count==0{break;}
+            output.write_all(&buffer[..count])?;
+            hasher.update(&buffer[..count]);
+            copied=copied.saturating_add(count as u64);
+        }
+        output.sync_all()?;
+        let after=input.metadata()?;
+        if copied!=metadata.len()
+            ||after.len()!=metadata.len()
+            ||modified_ns(&after)!=modified_ns(&metadata)
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData,"Destination changed while its backup was being created"));
+        }
+        Ok(hex::encode(hasher.finalize()))
+    })();
+    drop(output);
+    let sha256=match copied_hash{
+        Ok(value)=>value,
+        Err(error)=>{let _=remove_if_exists(&backup_path);return Err(error);}
+    };
+    let entry=BackupEntry{id:id.clone(),original_path:destination.to_string_lossy().to_string(),created_at:Local::now().to_rfc3339(),size:metadata.len()};
+    let stored=StoredBackup{entry,backup_file,sha256};
+    let record_tmp=root.join(format!(".{id}.json.tmp"));
+    let result=(||{fs::write(&record_tmp,serde_json::to_vec(&stored).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;fs::rename(&record_tmp,root.join(format!("{id}.json")))?;Ok(())})();
+    if result.is_err(){let _=remove_if_exists(&backup_path);let _=remove_if_exists(&record_tmp);}result
+}
+fn append_sync_report(config:&SyncConfig,summary:&SyncSummary)->io::Result<()>{
+    let path=history_path();if let Some(parent)=path.parent(){fs::create_dir_all(parent)?;}
+    let value=serde_json::json!({
+        "timestamp":Local::now().to_rfc3339(),"profile":config.profile_name,
+        "mode":match config.mode{SyncMode::OneWay=>"one_way",SyncMode::TwoWay=>"two_way"},
+        "copied":summary.copied,"skipped":summary.skipped,"errors":summary.errors,
+        "planned":summary.planned,"conflicts":summary.conflicts,"protected":summary.protected
+    });
+    let mut file=OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(file,"{}",value)?;file.sync_data()
+}
+fn push_summary_log(s:&mut SyncSummary,line:String,log_path:&Path){
+    if s.logs.len()<MAX_SUMMARY_LOG_LINES{
+        s.logs.push(line);
+    }else if s.logs.len()==MAX_SUMMARY_LOG_LINES{
+        s.logs.push(format!("Additional activity lines were saved to {}.",log_path.display()));
     }
 }
+
 fn log(p:&Path,s:&mut SyncSummary,msg:impl AsRef<str>){
     let line=format!("[{}] {}",Local::now().format("%Y-%m-%d %H:%M:%S"),msg.as_ref());
-    s.logs.push(line.clone());if let Some(parent)=p.parent(){let _=fs::create_dir_all(parent);}
+    push_summary_log(s,line.clone(),p);
+    if let Some(parent)=p.parent(){let _=fs::create_dir_all(parent);}
     if let Ok(mut f)=OpenOptions::new().create(true).append(true).open(p){let _=writeln!(f,"{line}");}
 }
 fn absolute_lexical(p:&Path)->io::Result<PathBuf>{
@@ -100,9 +351,19 @@ fn overlaps(a:&Path,b:&Path)->bool{
         if let Some(rest)=child.strip_prefix(parent){if rest.starts_with('\\')||rest.starts_with('/'){return true;}}
     }false
 }
+pub fn validate_options(c:&SyncConfig)->Result<(),String>{
+    if !(10..=86400).contains(&c.interval_secs){return Err("Sync interval must be between 10 and 86400 seconds.".into());}
+    if !(1..=10).contains(&c.network_retries){return Err("Network retry attempts must be between 1 and 10.".into());}
+    if !(1..=60).contains(&c.retry_delay_secs){return Err("Network retry delay must be between 1 and 60 seconds.".into());}
+    if c.max_bandwidth_kbps>10_000_000{return Err("Bandwidth limit is too large.".into());}
+    if c.exclusions.len()>100||c.exclusions.iter().any(|rule|rule.len()>256||rule.chars().any(|ch|ch.is_control())){return Err("Use at most 100 exclusion rules, each up to 256 printable characters.".into());}
+    if c.profile_name.trim().is_empty()||c.profile_name.len()>64||c.profile_name.chars().any(|ch|ch.is_control()){return Err("Invalid profile name.".into());}
+    Ok(())
+}
+
 pub fn validate(c:&SyncConfig)->Result<(PathBuf,PathBuf),String>{
     if c.source.trim().is_empty()||c.destination.trim().is_empty(){return Err("Select both source and destination folders.".into());}
-    if !(10..=86400).contains(&c.interval_secs){return Err("Sync interval must be between 10 and 86400 seconds.".into());}
+    validate_options(c)?;
     let src=fs::canonicalize(c.source.trim()).map_err(|e|format!("Source folder unavailable: {e}"))?;
     if !src.is_dir(){return Err("Source path is not a directory.".into());}
     let input=PathBuf::from(c.destination.trim());
@@ -129,6 +390,17 @@ fn ensure_dir(root:&Path,relative:&Path)->io::Result<()>{
 #[derive(Debug,Default,Serialize,Deserialize)]
 struct SyncState{#[serde(default)] files:BTreeMap<String,String>}
 
+#[derive(Debug,Serialize,Deserialize)]
+struct TransferCheckpoint{
+    version:u32,
+    source_path:String,
+    destination_path:String,
+    source_size:u64,
+    source_modified_ns:Option<u128>,
+    completed_bytes:u64,
+    prefix_sha256:String,
+}
+
 fn state_path(src:&Path,dst:&Path)->PathBuf{
     let mut pair=[path_key(src),path_key(dst)];
     pair.sort();
@@ -143,7 +415,340 @@ fn state_path(src:&Path,dst:&Path)->PathBuf{
     path
 }
 
-fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary)->(BTreeMap<String,PathBuf>,bool){
+
+fn is_internal_sync_artifact(path:&Path)->bool{
+    let name=path.file_name().and_then(|value|value.to_str()).unwrap_or("");
+    name.starts_with(".folder-sync-internal-")
+        ||name.starts_with(".folder-sync-backup-")
+        ||(name.starts_with(".folder-sync-")&&name.ends_with(".tmp"))
+}
+
+fn wildcard_match(pattern:&str,text:&str)->bool{
+    // Match Unicode scalar values rather than UTF-8 bytes so '?' means one
+    // visible character for both ASCII and non-ASCII Windows filenames.
+    let p=pattern.to_lowercase().replace('\\',"/");
+    let t=text.to_lowercase().replace('\\',"/");
+    let pattern_chars=p.chars().collect::<Vec<_>>();
+    let text_chars=t.chars().collect::<Vec<_>>();
+    let (mut pi,mut ti,mut star,mut retry)=(0usize,0usize,None,0usize);
+    while ti<text_chars.len(){
+        let current=text_chars[ti];
+        if pi<pattern_chars.len()
+            &&((pattern_chars[pi]=='?'&&current!='/')||pattern_chars[pi]==current)
+        {pi+=1;ti+=1;}
+        else if pi<pattern_chars.len()&&pattern_chars[pi]=='*'{star=Some(pi);pi+=1;retry=ti;}
+        else if let Some(star_index)=star{
+            // A single '*' never consumes a path separator. Directory
+            // recursion is expressed by matching each directory prefix.
+            if retry>=text_chars.len()||text_chars[retry]=='/'{return false;}
+            pi=star_index+1;retry+=1;ti=retry;
+        }
+        else{return false;}
+    }
+    while pi<pattern_chars.len()&&pattern_chars[pi]=='*'{pi+=1;}
+    pi==pattern_chars.len()
+}
+fn is_excluded_relative(relative:&Path,rules:&[String])->bool{
+    let normalized=relative.to_string_lossy().replace('\\',"/");
+    let parts=normalized.split('/').collect::<Vec<_>>();
+    for raw in rules{
+        let rule=raw.trim();
+        if rule.is_empty(){continue;}
+        let rule=rule.replace('\\',"/");
+        if wildcard_match(&rule,&normalized)||wildcard_match(&rule,parts.last().copied().unwrap_or("")){return true;}
+        let mut prefix=String::new();
+        for part in &parts{
+            if !prefix.is_empty(){prefix.push('/');}
+            prefix.push_str(part);
+            if wildcard_match(&rule,&prefix){return true;}
+        }
+    }
+    false
+}
+
+fn modified_ns(metadata:&fs::Metadata)->Option<u128>{
+    metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|value|value.as_nanos())
+}
+
+fn stable_path_identity(path:&Path)->io::Result<String>{
+    Ok(path_key(&absolute_lexical(path)?))
+}
+
+fn resume_paths(source:&Path,destination:&Path)->io::Result<(PathBuf,PathBuf,String,String)>{
+    let source_identity=stable_path_identity(source)?;
+    let destination_identity=stable_path_identity(destination)?;
+    let mut digest=Sha256::new();
+    digest.update(source_identity.as_bytes());
+    digest.update([0]);
+    digest.update(destination_identity.as_bytes());
+    let id=hex::encode(digest.finalize());
+    let parent=destination.parent().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Destination has no parent"))?;
+    Ok((
+        parent.join(format!(".folder-sync-internal-{id}.part")),
+        parent.join(format!(".folder-sync-internal-{id}.checkpoint")),
+        source_identity,
+        destination_identity,
+    ))
+}
+
+fn remove_if_exists(path:&Path)->io::Result<()>{
+    match fs::remove_file(path){
+        Ok(())=>Ok(()),
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>Ok(()),
+        Err(error)=>Err(error),
+    }
+}
+
+fn hash_prefix(path:&Path,length:u64)->io::Result<Sha256>{
+    let mut input=File::open(path)?;
+    let mut hasher=Sha256::new();
+    let mut remaining=length;
+    let mut buffer=[0u8;65536];
+    while remaining>0{
+        let wanted=remaining.min(buffer.len() as u64) as usize;
+        let count=input.read(&mut buffer[..wanted])?;
+        if count==0{return Err(io::Error::new(io::ErrorKind::UnexpectedEof,"Resume part is shorter than its checkpoint"));}
+        hasher.update(&buffer[..count]);
+        remaining-=count as u64;
+    }
+    Ok(hasher)
+}
+
+fn hash_hex(hasher:&Sha256)->String{
+    hex::encode(hasher.clone().finalize())
+}
+
+fn save_transfer_checkpoint(path:&Path,checkpoint:&TransferCheckpoint)->io::Result<()>{
+    let parent=path.parent().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Checkpoint has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let id=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let temporary=parent.join(format!(".folder-sync-internal-checkpoint-{}-{id}.tmp",std::process::id()));
+    let result=(||{
+        let bytes=serde_json::to_vec(checkpoint).map_err(|error|io::Error::new(io::ErrorKind::InvalidData,error))?;
+        let mut file=OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let _=set_internal_file_hidden(&temporary,true);
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        replace_file_safely(&temporary,path)?;
+        let _=set_internal_file_hidden(path,true);
+        Ok(())
+    })();
+    if result.is_err(){let _=remove_if_exists(&temporary);}
+    result
+}
+
+fn new_transfer_checkpoint(
+    source_path:String,
+    destination_path:String,
+    source_size:u64,
+    source_modified_ns:Option<u128>,
+    completed_bytes:u64,
+    prefix:&Sha256,
+)->TransferCheckpoint{
+    TransferCheckpoint{
+        version:1,
+        source_path,
+        destination_path,
+        source_size,
+        source_modified_ns,
+        completed_bytes,
+        prefix_sha256:hash_hex(prefix),
+    }
+}
+
+fn copy_retry_with_config(src:&Path,dst:&Path,config:&SyncConfig)->io::Result<()>{
+    retry_transfer(src,dst,config.network_retries,Duration::from_secs(config.retry_delay_secs),config.max_bandwidth_kbps,config.version_backup)
+}
+fn retry_transfer(src:&Path,dst:&Path,retries:u32,delay:Duration,bandwidth_kbps:u64,backup_enabled:bool)->io::Result<()>{
+    let mut last=io::Error::new(io::ErrorKind::Other,"Transfer failed");
+    let attempts=retries.clamp(1,10);
+    for attempt in 1..=attempts{
+        match copy_with_resume_options(src,dst,bandwidth_kbps,backup_enabled){
+            Ok(())=>return Ok(()),
+            Err(error)=>last=io::Error::new(error.kind(),format!("attempt {attempt}/{attempts}: {error}")),
+        }
+        if attempt<attempts{thread::sleep(delay.min(Duration::from_secs(60)));}
+    }
+    Err(last)
+}
+fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enabled:bool)->io::Result<()>{
+    let source_before=fs::metadata(src)?;
+    if !source_before.is_file(){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"Source is not a regular file"));
+    }
+    let source_size=source_before.len();
+    let source_modified=modified_ns(&source_before);
+    let (part,checkpoint_path,source_identity,destination_identity)=resume_paths(src,dst)?;
+
+    // A crash can happen after the completed part replaces the destination but
+    // before its checkpoint is removed. Recognize that completed state safely.
+    if part.exists()||checkpoint_path.exists(){
+        if let Ok(destination_metadata)=fs::symlink_metadata(dst){
+            if destination_metadata.is_file()
+                && !destination_metadata.file_type().is_symlink()
+                && destination_metadata.len()==source_size
+            {
+                if let (Ok(source_hash),Ok(destination_hash))=(hash_file(src),hash_file(dst)){
+                    if source_hash==destination_hash{
+                        remove_if_exists(&part)?;
+                        remove_if_exists(&checkpoint_path)?;
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut completed=0u64;
+    let mut prefix=Sha256::new();
+    let mut resumed=false;
+    let checkpoint_bytes=match fs::read(&checkpoint_path){
+        Ok(bytes)=>Some(bytes),
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>None,
+        Err(error)=>return Err(error),
+    };
+
+    if let Some(bytes)=checkpoint_bytes{
+        if let Ok(checkpoint)=serde_json::from_slice::<TransferCheckpoint>(&bytes){
+            let identity_matches=checkpoint.version==1
+                &&checkpoint.source_path==source_identity
+                &&checkpoint.destination_path==destination_identity
+                &&checkpoint.source_size==source_size
+                &&checkpoint.source_modified_ns==source_modified
+                &&checkpoint.completed_bytes<=source_size;
+            if identity_matches{
+                if let Ok(part_metadata)=fs::symlink_metadata(&part){
+                    if part_metadata.is_file()
+                        && !part_metadata.file_type().is_symlink()
+                        && part_metadata.len()>=checkpoint.completed_bytes
+                    {
+                        let recovered_prefix=hash_prefix(&part,checkpoint.completed_bytes)?;
+                        if hash_hex(&recovered_prefix)==checkpoint.prefix_sha256{
+                            completed=checkpoint.completed_bytes;
+                            prefix=recovered_prefix;
+                            resumed=true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !resumed{
+        // No trustworthy checkpoint: discard only our reserved partial-transfer
+        // artifacts. Never touch the currently installed destination file.
+        remove_if_exists(&part)?;
+        remove_if_exists(&checkpoint_path)?;
+        let file=OpenOptions::new().write(true).create_new(true).open(&part)?;
+        let _=set_internal_file_hidden(&part,true);
+        file.sync_all()?;
+        drop(file);
+        let initial=new_transfer_checkpoint(
+            source_identity.clone(),
+            destination_identity.clone(),
+            source_size,
+            source_modified,
+            0,
+            &prefix,
+        );
+        save_transfer_checkpoint(&checkpoint_path,&initial)?;
+    }else{
+        let _=set_internal_file_hidden(&part,true);
+    }
+
+    let mut input=File::open(src)?;
+    input.seek(SeekFrom::Start(completed))?;
+    let mut output=OpenOptions::new().write(true).read(true).open(&part)?;
+    output.set_len(completed)?;
+    output.seek(SeekFrom::Start(completed))?;
+
+    let mut buffer=vec![0u8;RESUME_CHUNK_SIZE];
+    let transfer_started=Instant::now();
+    let mut transferred_this_attempt=0u64;
+    while completed<source_size{
+        let chunk_length=(source_size-completed).min(RESUME_CHUNK_SIZE as u64) as usize;
+        let chunk=&mut buffer[..chunk_length];
+        input.read_exact(chunk).map_err(|error|io::Error::new(
+            error.kind(),
+            format!("transfer interrupted at {completed}/{source_size} bytes; last durable checkpoint retained: {error}"),
+        ))?;
+        output.write_all(chunk).map_err(|error|io::Error::new(
+            error.kind(),
+            format!("destination write interrupted at {completed}/{source_size} bytes; last durable checkpoint retained: {error}"),
+        ))?;
+        output.flush()?;
+        output.sync_data().map_err(|error|io::Error::new(
+            error.kind(),
+            format!("could not persist transfer chunk at {completed}/{source_size} bytes: {error}"),
+        ))?;
+
+        prefix.update(chunk);
+        completed+=chunk_length as u64;
+        let checkpoint=new_transfer_checkpoint(
+            source_identity.clone(),
+            destination_identity.clone(),
+            source_size,
+            source_modified,
+            completed,
+            &prefix,
+        );
+        save_transfer_checkpoint(&checkpoint_path,&checkpoint).map_err(|error|io::Error::new(
+            error.kind(),
+            format!("could not persist checkpoint at {completed}/{source_size} bytes: {error}"),
+        ))?;
+        transferred_this_attempt=transferred_this_attempt.saturating_add(chunk_length as u64);
+        if bandwidth_kbps>0{
+            let bytes_per_second=bandwidth_kbps.saturating_mul(1024).max(1);
+            let target=Duration::from_secs_f64(transferred_this_attempt as f64/bytes_per_second as f64);
+            let elapsed=transfer_started.elapsed();
+            if target>elapsed{thread::sleep(target-elapsed);}
+        }
+    }
+
+    let source_after=fs::metadata(src)?;
+    if source_after.len()!=source_size||modified_ns(&source_after)!=source_modified{
+        drop(output);
+        let _=remove_if_exists(&part);
+        let _=remove_if_exists(&checkpoint_path);
+        return Err(io::Error::new(io::ErrorKind::Other,"Source changed during transfer; partial data discarded and the next retry will start with a fresh checkpoint"));
+    }
+
+    // Re-read the persisted partial from disk instead of trusting only the
+    // in-memory digest; this detects destination-side storage corruption too.
+    let source_hash=hex::encode(hash_file(src)?);
+    let part_hash=hex::encode(hash_file(&part)?);
+    let source_final=fs::metadata(src)?;
+    if source_final.len()!=source_size||modified_ns(&source_final)!=source_modified{
+        drop(output);
+        let _=remove_if_exists(&part);
+        let _=remove_if_exists(&checkpoint_path);
+        return Err(io::Error::new(io::ErrorKind::Other,"Source changed during final verification; partial data discarded"));
+    }
+    if source_hash!=part_hash{
+        drop(output);
+        let _=remove_if_exists(&part);
+        let _=remove_if_exists(&checkpoint_path);
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Completed transfer failed SHA-256 verification; partial data discarded"));
+    }
+
+    if let Ok(modified)=source_before.modified(){
+        output.set_times(FileTimes::new().set_modified(modified))?;
+    }
+    output.sync_all()?;
+    drop(output);
+
+    set_internal_file_hidden(&part,false)?;
+    if backup_enabled{backup_existing_file(dst)?;}
+    if let Err(error)=replace_file_safely(&part,dst){
+        let _=set_internal_file_hidden(&part,true);
+        return Err(error);
+    }
+    remove_if_exists(&checkpoint_path)?;
+    Ok(())
+}
+
+fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String])->(BTreeMap<String,PathBuf>,bool){
     let mut files=BTreeMap::new();
     let mut complete=true;
     for item in WalkDir::new(root).follow_links(false){
@@ -157,21 +762,15 @@ fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary)->(BTreeMap<
             }
         };
         if entry.path()==root{continue;}
+        let relative=match entry.path().strip_prefix(root){Ok(value)=>value,Err(error)=>{log(log_file,summary,format!("ERROR resolving relative path: {error}"));summary.errors+=1;complete=false;continue;}};
+        if is_excluded_relative(relative,rules){summary.skipped+=1;continue;}
         if entry.file_type().is_symlink(){
             log(log_file,summary,format!("SKIP symlink: {}",entry.path().display()));
             summary.skipped+=1;
             continue;
         }
+        if entry.file_type().is_file()&&is_internal_sync_artifact(entry.path()){continue;}
         if entry.file_type().is_file(){
-            let relative=match entry.path().strip_prefix(root){
-                Ok(value)=>value,
-                Err(error)=>{
-                    log(log_file,summary,format!("ERROR resolving relative path: {error}"));
-                    summary.errors+=1;
-                    complete=false;
-                    continue;
-                }
-            };
             let Some(key)=relative.to_str() else{
                 log(log_file,summary,format!("ERROR unsupported non-Unicode path: {}",entry.path().display()));
                 summary.errors+=1;
@@ -182,6 +781,19 @@ fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary)->(BTreeMap<
         }
     }
     (files,complete)
+}
+
+
+fn collect_preview_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String])->(BTreeMap<String,PathBuf>,bool){
+    match fs::symlink_metadata(root){
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>(BTreeMap::new(),true),
+        Err(error)=>{
+            log(log_file,summary,format!("PREVIEW ERROR scanning {}: {error}",root.display()));
+            summary.errors+=1;
+            (BTreeMap::new(),false)
+        }
+        Ok(_)=>collect_files(root,log_file,summary,rules)
+    }
 }
 
 fn save_sync_state(path:&Path,state:&SyncState)->io::Result<()>{
@@ -200,13 +812,13 @@ fn save_sync_state(path:&Path,state:&SyncState)->io::Result<()>{
     }
 }
 
-fn copy_and_verify(source:&Path,destination_root:&Path,relative_key:&str)->io::Result<String>{
+fn copy_and_verify(source:&Path,destination_root:&Path,relative_key:&str,config:&SyncConfig)->io::Result<String>{
     let relative=Path::new(relative_key);
     if let Some(parent)=relative.parent(){
         ensure_dir(destination_root,parent)?;
     }
     let destination=destination_root.join(relative);
-    copy_retry(source,&destination)?;
+    copy_retry_with_config(source,&destination,config)?;
     let source_hash=hex::encode(hash_file(source)?);
     let destination_hash=hex::encode(hash_file(&destination)?);
     if source_hash!=destination_hash{
@@ -215,7 +827,65 @@ fn copy_and_verify(source:&Path,destination_root:&Path,relative_key:&str)->io::R
     Ok(source_hash)
 }
 
-fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->SyncSummary{
+fn conflict_alternate_key(src:&Path,dst:&Path,key:&str)->String{
+    let relative=Path::new(key);let parent=relative.parent().unwrap_or_else(||Path::new(""));
+    let name=relative.file_name().and_then(|v|v.to_str()).unwrap_or("file");
+    let stem=relative.file_stem().and_then(|v|v.to_str()).unwrap_or(name);
+    let extension=relative.extension().and_then(|v|v.to_str());
+    let timestamp=Local::now().format("%Y%m%d-%H%M%S");
+    for index in 1..1000{
+        let suffix=if index==1{String::new()}else{format!(" ({index})")};
+        let filename=match extension{Some(ext)=>format!("{stem} (conflict from destination {timestamp}){suffix}.{ext}"),None=>format!("{stem} (conflict from destination {timestamp}){suffix}")};
+        let candidate=parent.join(filename);
+        if !src.join(&candidate).exists()&&!dst.join(&candidate).exists(){return candidate.to_string_lossy().replace('\\',"/");}
+    }
+    format!("{key}.destination-conflict")
+}
+fn resolve_conflict(
+    source_path:&Path,destination_path:&Path,src:&Path,dst:&Path,key:&str,
+    config:&SyncConfig,state:&mut SyncState,log_file:&Path,summary:&mut SyncSummary
+){
+    summary.conflicts+=1;
+    match config.conflict_policy{
+        ConflictPolicy::Manual=>{
+            log(log_file,summary,format!("CONFLICT: {key}; neither side was overwritten (manual resolution policy)."));
+            summary.errors+=1;
+        }
+        ConflictPolicy::KeepSource=>{
+            match copy_and_verify(source_path,dst,key,config){
+                Ok(hash)=>{state.files.insert(key.to_string(),hash);summary.copied+=1;log(log_file,summary,format!("CONFLICT RESOLVED (keep source): {key}"));}
+                Err(error)=>{summary.errors+=1;log(log_file,summary,format!("ERROR resolving conflict (keep source) {key}: {error}"));}
+            }
+        }
+        ConflictPolicy::KeepDestination=>{
+            match copy_and_verify(destination_path,src,key,config){
+                Ok(hash)=>{state.files.insert(key.to_string(),hash);summary.copied+=1;log(log_file,summary,format!("CONFLICT RESOLVED (keep destination): {key}"));}
+                Err(error)=>{summary.errors+=1;log(log_file,summary,format!("ERROR resolving conflict (keep destination) {key}: {error}"));}
+            }
+        }
+        ConflictPolicy::KeepBoth=>{
+            let alternate=conflict_alternate_key(src,dst,key);
+            match copy_and_verify(destination_path,src,&alternate,config){
+                Ok(alternate_hash)=>{
+                    let alternate_source=src.join(Path::new(&alternate));
+                    match copy_and_verify(&alternate_source,dst,&alternate,config){
+                        Ok(_)=>match copy_and_verify(source_path,dst,key,config){
+                            Ok(source_hash)=>{
+                                state.files.insert(key.to_string(),source_hash);state.files.insert(alternate,alternate_hash);
+                                summary.copied+=2;log(log_file,summary,format!("CONFLICT RESOLVED (keep both): {key}; destination version preserved as a conflict copy."));
+                            }
+                            Err(error)=>{summary.errors+=1;log(log_file,summary,format!("ERROR installing source version during keep-both for {key}: {error}"));}
+                        },
+                        Err(error)=>{summary.errors+=1;log(log_file,summary,format!("ERROR copying conflict copy to destination for {key}: {error}"));}
+                    }
+                }
+                Err(error)=>{summary.errors+=1;log(log_file,summary,format!("ERROR preserving destination version for {key}: {error}"));}
+            }
+        }
+    }
+}
+
+fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config:&SyncConfig)->SyncSummary{
     log(log_file,&mut summary,"Two-way update started. SHA-256 history is enabled; deletions are not propagated.");
     let history_path=state_path(src,dst);
     let mut state=match fs::read(&history_path){
@@ -235,8 +905,8 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->Sync
         }
     };
 
-    let (source_files,source_complete)=collect_files(src,log_file,&mut summary);
-    let (destination_files,destination_complete)=collect_files(dst,log_file,&mut summary);
+    let (source_files,source_complete)=collect_files(src,log_file,&mut summary,&config.exclusions);
+    let (destination_files,destination_complete)=collect_files(dst,log_file,&mut summary,&config.exclusions);
     if !source_complete||!destination_complete{
         log(log_file,&mut summary,"Two-way scan aborted because one or both folder scans were incomplete. Sync history was not changed.");
         return summary;
@@ -265,17 +935,15 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->Sync
                         summary.skipped+=1;
                     }
                     None=>{
-                        log(log_file,&mut summary,format!("CONFLICT (no previous history): {key}; neither side was overwritten."));
-                        summary.errors+=1;
+                        resolve_conflict(source_path,destination_path,src,dst,&key,config,&mut state,log_file,&mut summary);
                     }
                     Some(previous)=>{
                         let source_changed=source_hash!=previous;
                         let destination_changed=destination_hash!=previous;
                         if source_changed&&destination_changed&&source_hash!=destination_hash{
-                            log(log_file,&mut summary,format!("CONFLICT (both sides changed): {key}; neither side was overwritten."));
-                            summary.errors+=1;
+                            resolve_conflict(source_path,destination_path,src,dst,&key,config,&mut state,log_file,&mut summary);
                         }else if source_changed&&!destination_changed{
-                            match copy_and_verify(source_path,dst,&key){
+                            match copy_and_verify(source_path,dst,&key,config){
                                 Ok(new_hash)=>{
                                     state.files.insert(key.clone(),new_hash);
                                     log(log_file,&mut summary,format!("SYNCED source -> destination: {key}"));
@@ -284,7 +952,7 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->Sync
                                 Err(error)=>{log(log_file,&mut summary,format!("ERROR COPY source -> destination {key}: {error}"));summary.errors+=1;}
                             }
                         }else if destination_changed&&!source_changed{
-                            match copy_and_verify(destination_path,src,&key){
+                            match copy_and_verify(destination_path,src,&key,config){
                                 Ok(new_hash)=>{
                                     state.files.insert(key.clone(),new_hash);
                                     log(log_file,&mut summary,format!("SYNCED destination -> source: {key}"));
@@ -301,10 +969,10 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->Sync
             }
             (Some(source_path),None)=>{
                 if baseline.is_some(){
-                    log(log_file,&mut summary,format!("CONFLICT (destination file missing): {key}; possible deletion detected. The remaining copy was preserved."));
-                    summary.errors+=1;
+                    log(log_file,&mut summary,format!("PROTECTED (destination file missing): {key}; possible deletion detected. The remaining copy was preserved."));
+                    summary.protected+=1;summary.conflicts+=1;summary.errors+=1;
                 }else{
-                    match copy_and_verify(source_path,dst,&key){
+                    match copy_and_verify(source_path,dst,&key,config){
                         Ok(new_hash)=>{state.files.insert(key.clone(),new_hash);log(log_file,&mut summary,format!("SYNCED new source file -> destination: {key}"));summary.copied+=1;}
                         Err(error)=>{log(log_file,&mut summary,format!("ERROR COPY source -> destination {key}: {error}"));summary.errors+=1;}
                     }
@@ -312,10 +980,10 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->Sync
             }
             (None,Some(destination_path))=>{
                 if baseline.is_some(){
-                    log(log_file,&mut summary,format!("CONFLICT (source file missing): {key}; possible deletion detected. The remaining copy was preserved."));
-                    summary.errors+=1;
+                    log(log_file,&mut summary,format!("PROTECTED (source file missing): {key}; possible deletion detected. The remaining copy was preserved."));
+                    summary.protected+=1;summary.conflicts+=1;summary.errors+=1;
                 }else{
-                    match copy_and_verify(destination_path,src,&key){
+                    match copy_and_verify(destination_path,src,&key,config){
                         Ok(new_hash)=>{state.files.insert(key.clone(),new_hash);log(log_file,&mut summary,format!("SYNCED new destination file -> source: {key}"));summary.copied+=1;}
                         Err(error)=>{log(log_file,&mut summary,format!("ERROR COPY destination -> source {key}: {error}"));summary.errors+=1;}
                     }
@@ -339,29 +1007,38 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary)->Sync
 }
 
 pub fn run_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
+    let summary=run_sync_inner(c,log_file);
+    let _=append_sync_report(c,&summary);
+    summary
+}
+fn run_sync_inner(c:&SyncConfig,log_file:&Path)->SyncSummary{
     let mut s=SyncSummary::default();
     let(src,dst)=match validate(c){Ok(v)=>v,Err(e)=>{log(log_file,&mut s,format!("ERROR: {e}"));s.errors+=1;return s;}};
     let mut ready=false;
-    for attempt in 1..=RETRIES{
+    let retry_attempts=c.network_retries.clamp(1,10);
+    let retry_delay=Duration::from_secs(c.retry_delay_secs.clamp(1,60));
+    for attempt in 1..=retry_attempts{
         match fs::create_dir_all(&dst){
             Ok(())=>{ready=true;break;}
-            Err(e)=>{log(log_file,&mut s,format!("WARN: destination retry {attempt}/{RETRIES}: {e}"));if attempt<RETRIES{thread::sleep(RETRY_DELAY);}}
+            Err(e)=>{log(log_file,&mut s,format!("WARN: destination retry {attempt}/{retry_attempts}: {e}"));if attempt<retry_attempts{thread::sleep(retry_delay);}}
         }
     }
     if !ready{log(log_file,&mut s,"ERROR: Destination is unavailable.");s.errors+=1;return s;}
     if let Err(e)=ensure_dir(&dst,Path::new("")){log(log_file,&mut s,format!("ERROR unsafe destination: {e}"));s.errors+=1;return s;}
-    if c.mode==SyncMode::TwoWay{return run_two_way(&src,&dst,log_file,s);}
+    if c.mode==SyncMode::TwoWay{return run_two_way(&src,&dst,log_file,s,c);}
     log(log_file,&mut s,"One-way sync started (source to destination).");
     for item in WalkDir::new(&src).follow_links(false){
         let entry=match item{Ok(v)=>v,Err(e)=>{log(log_file,&mut s,format!("ERROR scanning source: {e}"));s.errors+=1;continue;}};
         let rel=match entry.path().strip_prefix(&src){Ok(v) if !v.as_os_str().is_empty()=>v,_=>continue};
+        if is_excluded_relative(rel,&c.exclusions){s.skipped+=1;continue;}
         if entry.file_type().is_symlink(){log(log_file,&mut s,format!("SKIP symlink: {}",rel.display()));s.skipped+=1;continue;}
+        if entry.file_type().is_file()&&is_internal_sync_artifact(entry.path()){continue;}
         if entry.file_type().is_dir(){if let Err(e)=ensure_dir(&dst,rel){log(log_file,&mut s,format!("ERROR DIR {}: {e}",rel.display()));s.errors+=1;}continue;}
         if !entry.file_type().is_file(){s.skipped+=1;continue;}
         if let Some(parent)=rel.parent(){if let Err(e)=ensure_dir(&dst,parent){log(log_file,&mut s,format!("ERROR DIR {}: {e}",parent.display()));s.errors+=1;continue;}}
         let target=dst.join(rel);
         match needs_sync(entry.path(),&target,c.use_sha256){
-            Ok(true)=>match copy_retry(entry.path(),&target){
+            Ok(true)=>match copy_retry_with_config(entry.path(),&target,c){
                 Ok(())=>{log(log_file,&mut s,format!("SYNCED: {}",rel.display()));s.copied+=1;}
                 Err(e)=>{log(log_file,&mut s,format!("ERROR COPY {}: {e}",rel.display()));s.errors+=1;}
             },
@@ -369,10 +1046,72 @@ pub fn run_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
             Err(e)=>{log(log_file,&mut s,format!("ERROR CHECK {}: {e}",rel.display()));s.errors+=1;}
         }
     }
-    let done_message=format!("DONE copied={} skipped={} errors={}",s.copied,s.skipped,s.errors);
+    if c.delete_protection{
+        let mut scan_summary=SyncSummary::default();
+        let (destination_files,_)=collect_files(&dst,log_file,&mut scan_summary,&c.exclusions);
+        let (source_files,_)=collect_files(&src,log_file,&mut scan_summary,&c.exclusions);
+        for key in destination_files.keys(){if !source_files.contains_key(key){
+            s.protected+=1;log(log_file,&mut s,format!("PROTECTED destination-only file (not deleted): {key}"));
+        }}
+    }
+    let done_message=format!("DONE copied={} skipped={} errors={} protected={}",s.copied,s.skipped,s.errors,s.protected);
     log(log_file,&mut s,done_message);
     s
 }
+pub fn preview_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
+    let mut summary=SyncSummary::default();
+    let (src,dst)=match validate(c){Ok(value)=>value,Err(error)=>{log(log_file,&mut summary,format!("PREVIEW ERROR: {error}"));summary.errors+=1;return summary;}};
+    if c.mode==SyncMode::OneWay{
+        let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions);
+        let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions);
+        for (key,path) in &source_files{
+            match needs_sync(path,&dst.join(Path::new(key)),c.use_sha256){
+                Ok(true)=>{summary.planned+=1;let action=if destination_files.contains_key(key){"UPDATE"}else{"ADD"};log(log_file,&mut summary,format!("PLAN {action}: {key}"));}
+                Ok(false)=>summary.skipped+=1,
+                Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR CHECK {key}: {error}"));}
+            }
+        }
+        if c.delete_protection{for key in destination_files.keys(){if !source_files.contains_key(key){summary.protected+=1;log(log_file,&mut summary,format!("PLAN PROTECT (no deletion): {key}"));}}}
+        if !source_complete||!destination_complete{summary.errors+=1;log(log_file,&mut summary,"Preview is incomplete because a folder scan had errors.");}
+    }else{
+        let history=state_path(&src,&dst);
+        let state=match fs::read(&history){
+            Ok(bytes)=>match serde_json::from_slice::<SyncState>(&bytes){Ok(value)=>value,Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR reading history: {error}"));return summary;}},
+            Err(error) if error.kind()==io::ErrorKind::NotFound=>SyncState::default(),
+            Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR reading history: {error}"));return summary;}
+        };
+        let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions);
+        let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions);
+        let mut keys:BTreeSet<String>=source_files.keys().chain(destination_files.keys()).cloned().collect();keys.extend(state.files.keys().cloned());
+        for key in keys{
+            match (source_files.get(&key),destination_files.get(&key),state.files.get(&key)){
+                (Some(source),Some(destination),baseline)=>{
+                    match hash_file(source).and_then(|a|hash_file(destination).map(|b|(hex::encode(a),hex::encode(b)))){
+                        Ok((a,b)) if a==b=>summary.skipped+=1,
+                        Ok((a,b)) if baseline.map(|v|v!=&a).unwrap_or(true)&&baseline.map(|v|v!=&b).unwrap_or(true)=>{
+                            summary.conflicts+=1;if c.conflict_policy!=ConflictPolicy::Manual{summary.planned+=1;}
+                            log(log_file,&mut summary,format!("PLAN CONFLICT: {key} ({:?})",c.conflict_policy));
+                        }
+                        Ok(_)=>{summary.planned+=1;log(log_file,&mut summary,format!("PLAN UPDATE: {key}"));}
+                        Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR HASH {key}: {error}"));}
+                    }
+                }
+                (Some(_),None,Some(_))|(None,Some(_),Some(_))=>{summary.protected+=1;summary.conflicts+=1;log(log_file,&mut summary,format!("PLAN PROTECT possible deletion: {key}"));}
+                (Some(_),None,None)|(None,Some(_),None)=>{summary.planned+=1;log(log_file,&mut summary,format!("PLAN NEW FILE: {key}"));}
+                _=>{}
+            }
+        }
+        if !source_complete||!destination_complete{summary.errors+=1;log(log_file,&mut summary,"Preview is incomplete because a folder scan had errors.");}
+    }
+    let planned=summary.planned;
+    let conflicts=summary.conflicts;
+    let protected=summary.protected;
+    let skipped=summary.skipped;
+    let errors=summary.errors;
+    log(log_file,&mut summary,format!("PREVIEW DONE planned={planned} conflicts={conflicts} protected={protected} skipped={skipped} errors={errors}"));
+    summary
+}
+
 fn needs_sync(src:&Path,dst:&Path,hash:bool)->io::Result<bool>{
     let dm=match fs::symlink_metadata(dst){
         Ok(m) if m.file_type().is_symlink()=>return Err(io::Error::new(io::ErrorKind::InvalidInput,"Destination file is a symlink")),
@@ -388,31 +1127,6 @@ fn hash_file(p:&Path)->io::Result<Vec<u8>>{
     let mut f=File::open(p)?;let mut h=Sha256::new();let mut buf=[0u8;65536];
     loop{let n=f.read(&mut buf)?;if n==0{break;}h.update(&buf[..n]);}Ok(h.finalize().to_vec())
 }
-fn copy_retry(src:&Path,dst:&Path)->io::Result<()>{
-    let mut last=io::Error::new(io::ErrorKind::Other,"Copy failed");
-    for attempt in 1..=RETRIES{
-        let id=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
-        let temp=dst.parent().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Destination has no parent"))?
-            .join(format!(".folder-sync-{}-{id}.tmp",std::process::id()));
-        match copy_to_temp(src,&temp){
-            Ok(())=>match replace_file_safely(&temp,dst){Ok(())=>return Ok(()),Err(e)=>{let _=fs::remove_file(&temp);last=e;}},
-            Err(e)=>{let _=fs::remove_file(&temp);last=e;}
-        }
-        if attempt<RETRIES{thread::sleep(RETRY_DELAY);}
-    }Err(last)
-}
-fn copy_to_temp(src:&Path,temp:&Path)->io::Result<()>{
-    let before=fs::metadata(src)?;let mut input=File::open(src)?;
-    let mut output=OpenOptions::new().write(true).create_new(true).open(temp)?;
-    io::copy(&mut input,&mut output)?;output.flush()?;
-    let after=fs::metadata(src)?;
-    if before.len()!=after.len()||before.modified().ok()!=after.modified().ok(){
-        return Err(io::Error::new(io::ErrorKind::Other,"Source changed while copying; next scan will retry"));
-    }
-    if let Ok(t)=before.modified(){let times=FileTimes::new().set_modified(t);output.set_times(times)?;}
-    output.sync_all()?;Ok(())
-}
-
 #[cfg(test)]
 mod tests{
     use super::*;use std::sync::atomic::{AtomicU64,Ordering};
@@ -420,7 +1134,83 @@ mod tests{
     struct Temp(PathBuf);
     impl Temp{fn new()->Self{let p=std::env::temp_dir().join(format!("foldersync-test-{}-{}",std::process::id(),ID.fetch_add(1,Ordering::Relaxed)));fs::create_dir_all(&p).unwrap();Self(p)}}
     impl Drop for Temp{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
-    fn cfg(a:&Path,b:&Path)->SyncConfig{SyncConfig{mode:SyncMode::OneWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60}}
+    fn cfg(a:&Path,b:&Path)->SyncConfig{SyncConfig{mode:SyncMode::OneWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60,profile_name:"Default".into(),conflict_policy:ConflictPolicy::Manual,exclusions:Vec::new(),network_retries:6,retry_delay_secs:5,max_bandwidth_kbps:0,delete_protection:true,version_backup:true}}
+    #[test]fn profile_options_can_be_saved_while_network_folders_are_offline(){
+        let config=SyncConfig{
+            mode:SyncMode::OneWay,
+            source:r"Z:\\offline-source".into(),
+            destination:r"\\\\server\\offline-share".into(),
+            use_sha256:true,
+            interval_secs:60,
+            profile_name:"Offline Office".into(),
+            conflict_policy:ConflictPolicy::Manual,
+            exclusions:Vec::new(),
+            network_retries:6,
+            retry_delay_secs:5,
+            max_bandwidth_kbps:0,
+            delete_protection:true,
+            version_backup:true,
+        };
+        assert!(validate_options(&config).is_ok());
+        let mut invalid=config;
+        invalid.retry_delay_secs=0;
+        assert!(validate_options(&invalid).is_err());
+    }
+
+    #[test]fn returned_log_buffer_is_bounded_and_disk_logging_remains_complete(){
+        let t=Temp::new();
+        let path=t.0.join("complete.log");
+        let mut summary=SyncSummary::default();
+        let total=MAX_SUMMARY_LOG_LINES+10;
+        for index in 0..total{
+            push_summary_log(&mut summary,format!("entry {index}"),&path);
+        }
+        assert_eq!(summary.logs.len(),MAX_SUMMARY_LOG_LINES+1);
+        assert!(summary.logs.last().unwrap().contains("Additional activity lines"));
+
+        // The production logger still persists every supplied line. Keep this
+        // filesystem assertion small so Windows CI does not spend seconds
+        // opening and closing the same file for every in-memory cap iteration.
+        let mut disk_summary=SyncSummary::default();
+        for index in 0..10{
+            log(&path,&mut disk_summary,format!("persisted {index}"));
+        }
+        assert_eq!(fs::read_to_string(path).unwrap().lines().count(),10);
+    }
+
+    #[test]fn missing_sync_history_exports_a_header_only_csv(){
+        assert_eq!(
+            sync_history_csv(""),
+            "timestamp,profile,mode,copied,skipped,errors,planned,conflicts,protected\n"
+        );
+    }
+
+    #[test]fn csv_fields_escape_quotes_commas_and_prevent_formula_injection(){
+        let value=serde_json::Value::String("office, \"north\"\nfolder".into());
+        assert_eq!(csv_field(Some(&value)),"\"office, \"\"north\"\"\nfolder\"");
+        assert_eq!(csv_field(None),"\"\"");
+        let formula=serde_json::Value::String(" =HYPERLINK(\"https://example.invalid\")".into());
+        assert!(csv_field(Some(&formula)).starts_with("\"' =HYPERLINK("));
+    }
+
+    #[test]fn backup_validation_detects_corruption_and_accepts_legacy_manifest(){
+        let t=Temp::new();
+        let backup=t.0.join("sample.bak");
+        fs::write(&backup,b"valid bytes").unwrap();
+        let stored=StoredBackup{
+            entry:BackupEntry{id:"sample".into(),original_path:"unused".into(),created_at:"now".into(),size:11},
+            backup_file:"sample.bak".into(),
+            sha256:hex::encode(hash_file(&backup).unwrap()),
+        };
+        assert!(validate_backup_file(&stored,&backup,true).is_ok());
+        fs::write(&backup,b"evil  bytes").unwrap();
+        assert!(validate_backup_file(&stored,&backup,true).is_err());
+        let legacy=StoredBackup{sha256:String::new(),..stored};
+        assert!(validate_backup_file(&legacy,&backup,false).is_ok());
+        fs::write(&backup,b"short").unwrap();
+        assert!(validate_backup_file(&legacy,&backup,false).is_err());
+    }
+
     #[test]fn copies_updates_and_preserves_destination_only_files(){
         let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
         fs::write(a.join("file.txt"),b"old").unwrap();fs::write(b.join("keep.txt"),b"keep").unwrap();
@@ -436,7 +1226,7 @@ mod tests{
     }
 
     fn two_way_cfg(a:&Path,b:&Path)->SyncConfig{
-        SyncConfig{mode:SyncMode::TwoWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60}
+        SyncConfig{mode:SyncMode::TwoWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60,profile_name:"Default".into(),conflict_policy:ConflictPolicy::Manual,exclusions:Vec::new(),network_retries:6,retry_delay_secs:5,max_bandwidth_kbps:0,delete_protection:true,version_backup:true}
     }
     #[test]fn two_way_copies_new_files_and_updates_from_either_side(){
         let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");
@@ -464,5 +1254,172 @@ mod tests{
         assert_eq!(fs::read(b.join("file.txt")).unwrap(),b"destination edit");
     }
 
+
+    fn seed_partial_transfer(source:&Path,destination:&Path,completed_bytes:u64)->(PathBuf,PathBuf){
+        let (part,checkpoint_path,source_identity,destination_identity)=resume_paths(source,destination).unwrap();
+        let metadata=fs::metadata(source).unwrap();
+        let mut input=File::open(source).unwrap();
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&part).unwrap();
+        let mut prefix=Sha256::new();
+        let mut copied=0u64;
+        let mut buffer=[0u8;65536];
+        while copied<completed_bytes{
+            let length=(completed_bytes-copied).min(buffer.len() as u64) as usize;
+            input.read_exact(&mut buffer[..length]).unwrap();
+            output.write_all(&buffer[..length]).unwrap();
+            prefix.update(&buffer[..length]);
+            copied+=length as u64;
+        }
+        output.sync_all().unwrap();
+        drop(output);
+        let checkpoint=new_transfer_checkpoint(
+            source_identity,
+            destination_identity,
+            metadata.len(),
+            modified_ns(&metadata),
+            completed_bytes,
+            &prefix,
+        );
+        save_transfer_checkpoint(&checkpoint_path,&checkpoint).unwrap();
+        (part,checkpoint_path)
+    }
+
+    #[test]fn resumes_from_last_durable_chunk_and_keeps_old_destination_until_commit(){
+        let t=Temp::new();
+        let source_root=t.0.join("source");
+        let destination_root=t.0.join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination_root).unwrap();
+        let source=source_root.join("large.bin");
+        let destination=destination_root.join("large.bin");
+        let payload=vec![0x5au8;RESUME_CHUNK_SIZE*2+137];
+        fs::write(&source,&payload).unwrap();
+        fs::write(&destination,b"previous complete destination").unwrap();
+
+        let (part,checkpoint)=seed_partial_transfer(&source,&destination,RESUME_CHUNK_SIZE as u64);
+        // Simulate data written after the last durable checkpoint but before
+        // its metadata update; recovery must truncate this uncommitted tail.
+        let mut partial=OpenOptions::new().append(true).open(&part).unwrap();
+        partial.write_all(b"uncheckpointed tail").unwrap();
+        partial.sync_all().unwrap();
+        drop(partial);
+
+        assert_eq!(fs::read(&destination).unwrap(),b"previous complete destination");
+        copy_with_resume_options(&source,&destination,0,false).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(),payload);
+        assert!(!part.exists());
+        assert!(!checkpoint.exists());
+    }
+
+    #[test]fn changed_source_invalidates_old_resume_checkpoint(){
+        let t=Temp::new();
+        let source_root=t.0.join("source");
+        let destination_root=t.0.join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination_root).unwrap();
+        let source=source_root.join("large.bin");
+        let destination=destination_root.join("large.bin");
+        fs::write(&source,vec![0x11u8;RESUME_CHUNK_SIZE+31]).unwrap();
+        let (part,checkpoint)=seed_partial_transfer(&source,&destination,RESUME_CHUNK_SIZE as u64);
+        let replacement=vec![0x22u8;RESUME_CHUNK_SIZE+32];
+        fs::write(&source,&replacement).unwrap();
+
+        copy_with_resume_options(&source,&destination,0,false).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(),replacement);
+        assert!(!part.exists());
+        assert!(!checkpoint.exists());
+    }
+
+
+    #[test]fn tampered_resume_prefix_is_rejected_and_restarted(){
+        let t=Temp::new();
+        let source_root=t.0.join("source");
+        let destination_root=t.0.join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination_root).unwrap();
+        let source=source_root.join("large.bin");
+        let destination=destination_root.join("large.bin");
+        let payload=vec![0x37u8;RESUME_CHUNK_SIZE+73];
+        fs::write(&source,&payload).unwrap();
+        fs::write(&destination,b"previous good copy").unwrap();
+        let (part,checkpoint)=seed_partial_transfer(&source,&destination,RESUME_CHUNK_SIZE as u64);
+
+        let mut tampered=OpenOptions::new().write(true).open(&part).unwrap();
+        tampered.seek(SeekFrom::Start(0)).unwrap();
+        tampered.write_all(b"corrupt").unwrap();
+        tampered.sync_all().unwrap();
+        drop(tampered);
+
+        copy_with_resume_options(&source,&destination,0,false).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(),payload);
+        assert!(!part.exists());
+        assert!(!checkpoint.exists());
+    }
+
+    #[test]fn internal_transfer_artifacts_are_not_synchronized_as_user_files(){
+        let t=Temp::new();
+        let source=t.0.join("source");
+        let destination=t.0.join("destination");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(source.join(".folder-sync-internal-fake.part"),b"partial").unwrap();
+        fs::write(source.join(".folder-sync-backup-fake.tmp"),b"backup").unwrap();
+        fs::write(source.join("normal.txt"),b"normal").unwrap();
+
+        let result=run_sync(&cfg(&source,&destination),&t.0.join("log"));
+        assert_eq!(result.errors,0);
+        assert_eq!(fs::read(destination.join("normal.txt")).unwrap(),b"normal");
+        assert!(!destination.join(".folder-sync-internal-fake.part").exists());
+        assert!(!destination.join(".folder-sync-backup-fake.tmp").exists());
+    }
+
+    #[test]fn preview_does_not_modify_destination(){
+        let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");
+        fs::create_dir_all(&a).unwrap();fs::write(a.join("new.txt"),b"new").unwrap();
+        let preview=preview_sync(&cfg(&a,&b),&t.0.join("log"));
+        assert_eq!(preview.planned,1);assert!(!b.join("new.txt").exists());
+    }
+    #[test]fn exclusions_skip_matching_files_and_folder_contents(){
+        let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");
+        fs::create_dir_all(a.join("node_modules/pkg")).unwrap();fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("cache.tmp"),b"temp").unwrap();fs::write(a.join("node_modules/pkg/index.js"),b"excluded").unwrap();fs::write(a.join("keep.txt"),b"keep").unwrap();
+        let mut config=cfg(&a,&b);config.exclusions=vec!["*.tmp".into(),"node_modules".into()];
+        let result=run_sync(&config,&t.0.join("log"));assert_eq!(result.errors,0);
+        assert!(b.join("keep.txt").exists());assert!(!b.join("cache.tmp").exists());assert!(!b.join("node_modules/pkg/index.js").exists());
+    }
+    #[test]fn keep_both_conflict_policy_preserves_both_contents(){
+        let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("file.txt"),b"base").unwrap();run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
+        fs::write(a.join("file.txt"),b"source edit").unwrap();fs::write(b.join("file.txt"),b"destination edit").unwrap();
+        let mut config=two_way_cfg(&a,&b);config.conflict_policy=ConflictPolicy::KeepBoth;
+        let result=run_sync(&config,&t.0.join("log"));assert_eq!(result.errors,0);
+        assert_eq!(fs::read(a.join("file.txt")).unwrap(),b"source edit");assert_eq!(fs::read(b.join("file.txt")).unwrap(),b"source edit");
+        let alternate=fs::read_dir(&a).unwrap().filter_map(Result::ok).map(|v|v.path()).find(|p|p.file_name().unwrap().to_string_lossy().contains("conflict from destination")).unwrap();
+        assert_eq!(fs::read(alternate).unwrap(),b"destination edit");
+    }
+    #[test]fn destination_only_files_are_reported_as_protected(){
+        let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
+        fs::write(b.join("only-destination.txt"),b"keep").unwrap();
+        let result=run_sync(&cfg(&a,&b),&t.0.join("log"));assert!(b.join("only-destination.txt").exists());assert_eq!(result.protected,1);
+    }
+    #[test]fn wildcard_rules_match_basename_nested_paths_unicode_and_path_separators(){
+        assert!(is_excluded_relative(Path::new("dir/cache.tmp"),&["*.tmp".into()]));
+        assert!(is_excluded_relative(Path::new("node_modules/pkg/index.js"),&["node_modules".into()]));
+        assert!(wildcard_match("?.txt","é.txt"));
+        assert!(wildcard_match("foo*bar","fooxbar"));
+        assert!(!wildcard_match("foo?bar","foo/bar"));
+        assert!(!wildcard_match("foo*bar","foo/bar"));
+        assert!(!is_excluded_relative(Path::new("src/main.rs"),&["*.tmp".into()]));
+    }
+
+
+    #[test]fn preview_handles_a_not_yet_created_destination(){
+        let t=Temp::new();let a=t.0.join("src");let b=t.0.join("new-destination");
+        fs::create_dir_all(&a).unwrap();fs::write(a.join("one.txt"),b"one").unwrap();
+        let result=preview_sync(&cfg(&a,&b),&t.0.join("preview.log"));
+        assert_eq!(result.errors,0);
+        assert_eq!(result.planned,1);
+        assert!(!b.exists());
+    }
     #[test]fn equal_hash_is_skipped(){let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();fs::write(a.join("f"),b"same").unwrap();fs::write(b.join("f"),b"same").unwrap();let r=run_sync(&cfg(&a,&b),&t.0.join("log"));assert_eq!(r.copied,0);assert_eq!(r.errors,0);}
 }

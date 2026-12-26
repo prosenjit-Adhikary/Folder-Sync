@@ -37,12 +37,18 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Generate transparent Windows and desktop icons
+        run: npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+
       - name: Build frontend
         run: npm run build
 
       - name: Run Rust tests
         working-directory: src-tauri
         run: cargo test
+
+      - name: Verify Windows uninstall password KDF
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File src-tauri/resources/uninstall-password-check.ps1 -SelfTest
 
       - name: Build Windows installer
         run: npm run tauri -- build --bundles nsis

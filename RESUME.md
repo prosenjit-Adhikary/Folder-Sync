@@ -1,51 +1,31 @@
 # Resume Folder Sync
 
 Repository: https://github.com/prosenjit-Adhikary/Folder-Sync
-Default branch: main
-Released version: v1.0.0
+Working branch: feature/v1.2.0-advanced-sync
+Base branch: main
 
-## Last verified release
+## Current release and work state
 
-- Release: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.0.0
-- Direct Windows installer: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.0.0/Folder.Sync_1.0.0_x64-setup.exe
-- File: Folder.Sync_1.0.0_x64-setup.exe (2,133,888 bytes)
-- SHA-256: 8ba698a2b4b6ec7826b32ca6b0b725164a64a4df3c6158e28bb929a6a6b0f82c
-- App build commit: d9a5ecf21bb2d555d263ba34a890274411643087
-- PR #1 merged: 53d517faf2df74e41a5bf94e6db86ed6cd964e4d
-- Release workflow maintenance commit: 0d13f8c4605be12638f863dbc9c44912b1ebacda (workflow-only; no app source change).
-- README, PROGRESS and RESUME were refreshed after publication; fetch the latest main head before continuing.
-- Windows build run #36: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315586 (success).
-- Release workflow run #5: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315852 (success).
-- Five Rust tests passed, frontend build passed, NSIS installer build/upload passed; final Windows job log had no compiler warnings or errors.
+- v1.2.0 is the current published feature release. Its Windows x64 installer and Release page are available.
+- The v1.2.0 code line includes the advanced sync feature set and the post-release active-sync safety guards.
+- package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json must all report application version 1.2.0 for this release.
+- Preserve the existing v1.2.0 tag and published installer; do not overwrite or relabel it.
+- No v1.1.5 release/tag exists. Do not create one as a replacement for v1.2.0.
+- Keep main isolated from feature implementation until an explicit integration/merge decision.
 
-## Features and invariants
+## Versioning policy
 
-- One-way Update is the default for existing settings files and copies new/changed files Source -> Destination.
-- Two-way Update copies new files from either side and propagates an edit if only one side changed since the previous successful baseline.
-- Two-way mode uses SHA-256 and a folder-pair baseline in %LOCALAPPDATA%\FolderSync\state.
-- Different simultaneous edits are reported as conflicts. Neither copy is overwritten automatically.
-- A one-sided deletion after a baseline exists is a conflict; preserve the other copy. Deletions are not propagated.
-- A new two-way folder pair with different existing same-path file contents is reported as a conflict (no baseline to decide which side wins).
-- Corrupt history fails closed. If history is missing, different existing same-path files are not guessed/overwritten.
-- Two-way history is local to one Windows user/PC/folder pair. Run only one Folder Sync instance for a folder pair, hosted from one PC.
-- Reject identical or nested source/destination folders.
-- Skip source symlinks and reject destination symlinks.
-- Use temporary files and the existing Windows replacement/rollback helper.
-- Serialize manual, tray and scheduled sync work.
-- Default window size is 820x690 with min 680x560.
-- Release creator credit is shown under the app title.
+Use MAJOR.MINOR.PATCH:
+- Feature addition: increment MINOR, e.g. v1.2.0 → v1.3.0.
+- Bug fix or small correction without a new feature set: increment PATCH, e.g. v1.2.0 → v1.2.1 → v1.2.2.
+- Major/breaking change: increment MAJOR, e.g. v2.0.0.
+- Compare numeric components, not strings (v1.9.0 < v1.10.0).
+- Keep application metadata, installer filename, Git tag and Release title in sync. Dependency versions such as Tauri 2.x are independent.
 
-## Next steps
+## Safety invariants
 
-1. Install the v1.0.0 installer on Windows 10/11 and perform a launch smoke test.
-2. Test one-way update to a local path and real UNC share.
-3. Test two-way new-file propagation, edits from both directions, conflicting edits and one-sided deletion.
-4. Verify tray lifecycle, close-to-tray, startup registration, offline-share retry and access-denied behavior.
-5. Test replacement/rollback on a real SMB server; CI does not prove real power-loss durability.
-6. For future product changes, work from latest main, increment the version and publish a new tag rather than overwriting v1.0.0.
-
-## Release automation
-
-- .github/workflows/build-windows.yml builds and tests the Windows NSIS installer.
-- .github/workflows/release.yml waits for a successful main-branch Windows build, downloads and verifies exactly one installer, then publishes a versioned GitHub Release.
-- The release workflow is scoped to app/workflow paths, skips an already-published v1.0.0 and ignores documentation-only commits.
+- Preserve v1.1.4's 8 MiB chunk resume, durable checkpoints, prefix hash verification, full-file verification, safe replacement and hidden internal artifacts.
+- One-way keeps destination-only files. Two-way conflicts use the configured policy; default Manual does not overwrite either side. Missing files are treated as possible deletions and protected.
+- Source/destination cannot be identical or nested. Source symlinks are skipped and destination symlinks rejected.
+- Use one independent two-way scheduler per folder pair on one PC/user. The local baseline is not a multi-machine lock.
+- Backup/profile/history data lives under %LOCALAPPDATA%\FolderSync. Real SMB disconnect/reconnect, app termination and reboot testing must be performed on a Windows machine.

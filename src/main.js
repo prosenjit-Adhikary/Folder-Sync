@@ -1,7 +1,18 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
+
+document.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && ["+", "=", "-", "_", "0"].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+window.addEventListener("wheel", event => { if (event.ctrlKey) event.preventDefault(); }, { passive: false });
+document.addEventListener("contextmenu", event => {
+  if (event.target === document.documentElement || event.target === document.body) event.preventDefault();
+});
 
 const $ = id => document.getElementById(id);
 let autoRunning = false;
@@ -30,15 +41,39 @@ function config() {
     source: $("source").value.trim(),
     destination: $("destination").value.trim(),
     use_sha256: $("sha256").checked,
-    interval_secs: Number($("interval").value || 60)
+    interval_secs: Number($("interval").value || 60),
+    profile_name: $("profileName").value.trim() || "Default",
+    conflict_policy: $("conflictPolicy").value,
+    exclusions: $("exclusions").value.split(/[\n,]/).map(value => value.trim()).filter(Boolean),
+    network_retries: Number($("retryAttempts").value || 6),
+    retry_delay_secs: Number($("retryDelay").value || 5),
+    max_bandwidth_kbps: Number($("bandwidthLimit").value || 0),
+    delete_protection: true,
+    version_backup: $("versionBackup").checked
   };
+}
+function applyConfig(value) {
+  $("source").value = value.source || "";
+  $("destination").value = value.destination || "";
+  $("mode").value = value.mode || "one_way";
+  $("sha256").checked = value.use_sha256 !== false;
+  $("interval").value = value.interval_secs || 60;
+  $("profileName").value = value.profile_name || "Default";
+  $("conflictPolicy").value = value.conflict_policy || "manual";
+  $("exclusions").value = (value.exclusions || []).join(", ");
+  $("retryAttempts").value = value.network_retries || 6;
+  $("retryDelay").value = value.retry_delay_secs || 5;
+  $("bandwidthLimit").value = value.max_bandwidth_kbps || 0;
+  $("versionBackup").checked = value.version_backup !== false;
+  $("deleteProtection").checked = true;
+  updateModeUi();
 }
 function updateModeUi() {
   const twoWay = $("mode").value === "two_way";
   $("modeTag").textContent = twoWay ? "TWO-WAY UPDATE" : "ONE-WAY UPDATE";
   $("safetyText").innerHTML = twoWay
-    ? "<b>Two-way safety:</b> New and changed files sync in both directions. SHA-256 history detects conflicts. Deletions are not propagated; conflicts require manual review."
-    : "<b>One-way safety:</b> New and changed files are copied from Source to Destination. Destination-only files are never deleted.";
+    ? "<b>Two-way safety:</b> SHA-256 history detects conflicts. Missing files are protected. Conflict policy controls how divergent versions are resolved."
+    : "<b>One-way safety:</b> Source updates flow to Destination. Destination-only files are protected and never deleted.";
   $("sha256").disabled = twoWay;
   $("sha256").title = twoWay ? "SHA-256 is required for two-way change and conflict detection." : "";
 }
@@ -46,121 +81,296 @@ function buttons() {
   $("startAuto").disabled = autoRunning;
   $("stopAuto").disabled = !autoRunning;
   $("syncNow").disabled = syncing;
-  for (const id of ["source", "destination", "browseSource", "browseDestination", "mode"]) {
-    $(id).disabled = autoRunning;
-  }
+  $("previewPlan").disabled = syncing;
+  for (const id of ["source", "destination", "browseSource", "browseDestination", "mode"]) $(id).disabled = autoRunning;
   $("interval").disabled = autoRunning;
 }
 function summary(result, label) {
-  $("copied").textContent = result.copied ?? 0;
-  $("skipped").textContent = result.skipped ?? 0;
-  $("errors").textContent = result.errors ?? 0;
-  $("caption").textContent = label + " · " + (result.copied ?? 0) + " copied · " +
-    (result.skipped ?? 0) + " skipped · " + (result.errors ?? 0) + " errors";
+  $("copied").textContent = result.copied || 0;
+  $("skipped").textContent = result.skipped || 0;
+  $("errors").textContent = result.errors || 0;
+  const extra = (result.planned || result.conflicts || result.protected)
+    ? " · " + (result.planned || 0) + " planned · " + (result.conflicts || 0) +
+      " conflicts · " + (result.protected || 0) + " protected" : "";
+  $("caption").textContent = label + " · " + (result.copied || 0) + " copied · " +
+    (result.skipped || 0) + " skipped · " + (result.errors || 0) + " errors" + extra;
   log(result.logs);
-  status((result.errors ?? 0) ? "Completed with errors" :
-    (autoRunning ? "Auto-sync running" : "Up to date"),
-    (result.errors ?? 0) ? "warning" : (autoRunning ? "running" : "good"));
+  status((result.errors || 0) ? "Completed with errors" :
+    (autoRunning ? "Auto-sync running" : (label === "Sync preview" ? "Preview ready" : "Up to date")),
+    (result.errors || 0) ? "warning" : (autoRunning ? "running" : "good"));
 }
 async function browse(id) {
   try {
     const selected = await open({ directory: true, multiple: false, title: "Select folder" });
     if (typeof selected === "string") $(id).value = selected;
-  } catch (error) {
-    status("Folder picker failed", "warning");
-    log(["ERROR: " + error]);
+  } catch (error) { status("Folder picker failed", "warning"); log(["ERROR: " + error]); }
+}
+async function resizePanels() {
+  await invoke("set_window_panels", {
+    activityExpanded: !$("activityContent").hidden,
+    advancedExpanded: $("advancedSettings").open
+  });
+}
+async function loadProfiles(selected) {
+  const names = await invoke("list_profiles");
+  const select = $("profileSelect");
+  select.replaceChildren(new Option("Select profile", ""));
+  for (const name of names) select.add(new Option(name, name));
+  if (selected) select.value = selected;
+}
+async function loadBackups(selected) {
+  const entries = await invoke("list_backups");
+  const select = $("backupSelect");
+  select.replaceChildren(new Option(entries.length ? "Select saved version" : "No saved backups", ""));
+  for (const entry of entries) {
+    const shortName = String(entry.original_path).split(/[\\/]/).pop();
+    const label = entry.created_at + " · " + shortName + " · " + entry.size + " bytes";
+    select.add(new Option(label, entry.id));
   }
+  if (selected) select.value = selected;
 }
 
 $("browseSource").onclick = () => browse("source");
 $("browseDestination").onclick = () => browse("destination");
 $("mode").onchange = updateModeUi;
+
 $("saveConfig").onclick = async () => {
   try {
     await invoke("save_config", { config: config() });
-    log(["Settings saved."]);
-    status("Settings saved", "good");
-  } catch (error) {
-    log(["ERROR: " + error]);
-    status("Could not save settings", "warning");
-  }
+    log(["Settings saved."]); status("Settings saved", "good");
+  } catch (error) { log(["ERROR: " + error]); status("Could not save settings", "warning"); }
 };
+
+$("previewPlan").onclick = async () => {
+  if (syncing) return;
+  try {
+    syncing = true; buttons(); status("Creating sync preview...", "running");
+    const result = await invoke("preview_sync", { config: config() });
+    summary(result, "Sync preview");
+    log(["Preview only: no files were copied, replaced or deleted."]);
+  } catch (error) { log(["PREVIEW ERROR: " + error]); status("Preview failed", "warning"); }
+  finally { syncing = false; buttons(); }
+};
+
 $("syncNow").onclick = async () => {
   if (syncing) return;
-  syncing = true;
-  buttons();
-  status("Syncing now...", "running");
-  try {
-    summary(await invoke("manual_sync", { config: config() }), "Manual sync");
-  } catch (error) {
-    log(["ERROR: " + error]);
-    status("Sync failed", "warning");
-  } finally {
-    syncing = false;
-    buttons();
+  syncing = true; buttons(); status("Syncing now...", "running");
+  try { summary(await invoke("manual_sync", { config: config() }), "Manual sync"); }
+  catch (error) { log(["ERROR: " + error]); status("Sync failed", "warning"); }
+  finally {
+    syncing = false; buttons();
+    try { await loadBackups(); } catch (_) {}
   }
 };
+
 $("startAuto").onclick = async () => {
   try {
     const current = config();
     await invoke("save_config", { config: current });
     const message = await invoke("start_auto_sync", { config: current });
-    autoRunning = true;
-    log([message]);
-    status("Auto-sync running", "running");
-    buttons();
-  } catch (error) {
-    log(["ERROR: " + error]);
-    status("Could not start", "warning");
-  }
+    autoRunning = true; log([message]); status("Auto-sync running", "running"); buttons();
+  } catch (error) { log(["ERROR: " + error]); status("Could not start", "warning"); }
 };
 $("stopAuto").onclick = async () => {
-  try {
-    log([await invoke("stop_auto_sync")]);
-    autoRunning = false;
-    status("Stop requested");
-  } catch (error) {
-    log(["ERROR: " + error]);
-  } finally {
-    buttons();
-  }
+  try { log([await invoke("stop_auto_sync")]); autoRunning = false; status("Stop requested"); }
+  catch (error) { log(["ERROR: " + error]); }
+  finally { buttons(); }
 };
+
 $("startup").onchange = async event => {
   try {
     await invoke("set_startup_enabled", { enabled: event.target.checked });
     log(["Windows startup " + (event.target.checked ? "enabled" : "disabled")]);
   } catch (error) {
-    event.target.checked = !event.target.checked;
-    log(["ERROR: " + error]);
-    status("Startup update failed", "warning");
+    event.target.checked = !event.target.checked; log(["ERROR: " + error]); status("Startup update failed", "warning");
   }
+};
+
+$("toggleActivity").onclick = async () => {
+  const content = $("activityContent");
+  const expanded = content.hidden;
+  content.hidden = !expanded;
+  $("toggleActivity").textContent = expanded ? "Hide Activity" : "Show Activity";
+  $("toggleActivity").setAttribute("aria-expanded", String(expanded));
+  try { await resizePanels(); }
+  catch (error) {
+    content.hidden = expanded;
+    $("toggleActivity").textContent = expanded ? "Show Activity" : "Hide Activity";
+    $("toggleActivity").setAttribute("aria-expanded", String(!expanded));
+    log(["Could not resize window: " + error]);
+  }
+};
+$("advancedSettings").addEventListener("toggle", () => resizePanels().catch(error => log(["Could not resize window: " + error])));
+
+$("saveProfile").onclick = async () => {
+  const name = $("profileName").value.trim();
+  try {
+    await invoke("save_profile", { name, config: config() });
+    await loadProfiles(name); log(["Profile " + name + " saved."]); status("Profile saved", "good");
+  } catch (error) { log(["PROFILE ERROR: " + error]); status("Could not save profile", "warning"); }
+};
+$("loadProfile").onclick = async () => {
+  const name = $("profileSelect").value;
+  if (!name) return;
+  try {
+    const saved = await invoke("load_profile", { name });
+    applyConfig(saved); log(["Profile " + name + " loaded."]);
+  } catch (error) { log(["PROFILE ERROR: " + error]); status("Could not load profile", "warning"); }
+};
+$("deleteProfile").onclick = async () => {
+  const name = $("profileSelect").value;
+  if (!name) return;
+  if (!confirm("Delete profile " + name + "? This does not delete synced files.")) return;
+  try { await invoke("delete_profile", { name }); await loadProfiles(""); log(["Profile " + name + " deleted."]); }
+  catch (error) { log(["PROFILE ERROR: " + error]); }
+};
+$("refreshBackups").onclick = async () => {
+  try { await loadBackups(""); log(["Backup list refreshed."]); }
+  catch (error) { log(["BACKUP ERROR: " + error]); }
+};
+$("restoreBackup").onclick = async () => {
+  const id = $("backupSelect").value;
+  if (!id) return;
+  if (!confirm("Restore this saved version over the current file? The current file will first be backed up.")) return;
+  try {
+    log([await invoke("restore_backup", { id })]);
+    await loadBackups(""); status("Backup restored", "good");
+  } catch (error) { log(["RESTORE ERROR: " + error]); status("Restore failed", "warning"); }
+};
+$("exportReport").onclick = async () => {
+  try {
+    const path = await invoke("export_sync_history");
+    log(["CSV report saved: " + path]); status("Report exported", "good");
+  } catch (error) { log(["REPORT ERROR: " + error]); status("Report export failed", "warning"); }
 };
 $("clearLogs").onclick = () => {
   $("logs").replaceChildren();
   const paragraph = document.createElement("p");
   paragraph.className = "empty";
-  paragraph.textContent = "View cleared. The log file on disk is unchanged.";
+  paragraph.textContent = "View cleared. Persistent history and log files on disk are unchanged.";
   $("logs").append(paragraph);
+};
+
+
+function applyBackgroundImage(path) {
+  const assetUrl = convertFileSrc(path);
+  document.documentElement.style.setProperty("--user-background-image", "url(" + JSON.stringify(assetUrl) + ")");
+  $("backgroundStatus").textContent = "Custom picture applied";
+}
+async function loadBackgroundImage() {
+  const path = await invoke("get_background_image");
+  if (path) applyBackgroundImage(path);
+  else {
+    document.documentElement.style.removeProperty("--user-background-image");
+    $("backgroundStatus").textContent = "Using the default theme";
+  }
+}
+$("uploadBackground").onclick = async () => {
+  try {
+    const selected = await open({
+      title: "Choose a background picture",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] }]
+    });
+    if (typeof selected !== "string") return;
+    $("backgroundStatus").textContent = "Importing picture...";
+    const savedPath = await invoke("set_background_image", { path: selected });
+    applyBackgroundImage(savedPath);
+    log(["Custom picture theme applied and saved on this PC."]);
+  } catch (error) {
+    $("backgroundStatus").textContent = "Could not apply picture";
+    log(["THEME ERROR: " + error]);
+  }
+};
+$("clearBackground").onclick = async () => {
+  try {
+    await invoke("clear_background_image");
+    document.documentElement.style.removeProperty("--user-background-image");
+    $("backgroundStatus").textContent = "Using the default theme";
+    log(["Custom picture theme removed."]);
+  } catch (error) {
+    log(["THEME ERROR: " + error]);
+  }
+};
+async function refreshUninstallPasswordStatus() {
+  const enabled = await invoke("uninstall_password_enabled");
+  $("currentPasswordWrap").hidden = !enabled;
+  $("removeUninstallPassword").disabled = !enabled;
+  $("uninstallStatus").textContent = enabled ? "Password protection enabled" : "No password set";
+}
+$("saveUninstallPassword").onclick = async () => {
+  const currentPassword = $("currentUninstallPassword").value;
+  const newPassword = $("newUninstallPassword").value;
+  const confirmation = $("confirmUninstallPassword").value;
+  try {
+    await invoke("set_uninstall_password", {
+      currentPassword: currentPassword || null,
+      newPassword,
+      confirmation
+    });
+    $("currentUninstallPassword").value = "";
+    $("newUninstallPassword").value = "";
+    $("confirmUninstallPassword").value = "";
+    await refreshUninstallPasswordStatus();
+    log(["Windows uninstall password saved."]);
+  } catch (error) {
+    $("uninstallStatus").textContent = "Password update failed";
+    log(["UNINSTALL PASSWORD ERROR: " + error]);
+  }
+};
+$("removeUninstallPassword").onclick = async () => {
+  const currentPassword = $("currentUninstallPassword").value;
+  if (!currentPassword) {
+    $("uninstallStatus").textContent = "Enter the current password first";
+    return;
+  }
+  if (!confirm("Remove the password required by the Windows uninstaller?")) return;
+  try {
+    await invoke("remove_uninstall_password", { currentPassword });
+    $("currentUninstallPassword").value = "";
+    $("newUninstallPassword").value = "";
+    $("confirmUninstallPassword").value = "";
+    await refreshUninstallPasswordStatus();
+    log(["Windows uninstall password removed."]);
+  } catch (error) {
+    $("uninstallStatus").textContent = "Password removal failed";
+    log(["UNINSTALL PASSWORD ERROR: " + error]);
+  }
 };
 
 async function init() {
   try {
+    await resizePanels();
     const saved = await invoke("load_config");
-    if (saved) {
-      $("source").value = saved.source ?? "";
-      $("destination").value = saved.destination ?? "";
-      $("mode").value = saved.mode ?? "one_way";
-      $("sha256").checked = saved.use_sha256 ?? true;
-      $("interval").value = saved.interval_secs ?? 60;
-    }
+    if (saved) applyConfig(saved);
+    else applyConfig({ source: "", destination: "", mode: "one_way" });
     $("startup").checked = await invoke("get_startup_enabled");
-    updateModeUi();
-    log(["Application ready. Settings loaded."]);
+    if ($("startup").checked) await invoke("set_startup_enabled", { enabled: true });
+    await loadProfiles($("profileName").value);
+    await loadBackups("");
+    updateModeUi(); log(["Application ready. Settings loaded."]);
   } catch (error) {
-    updateModeUi();
-    log(["WARN: Settings could not be loaded: " + error]);
+    updateModeUi(); log(["WARN: Settings could not be loaded: " + error]);
   }
-  await listen("sync-update", event => summary(event.payload, "Automatic sync"));
+  try { await loadBackgroundImage(); }
+  catch (error) { $("backgroundStatus").textContent = "Saved picture unavailable"; log(["THEME WARN: " + error]); }
+  try { await refreshUninstallPasswordStatus(); }
+  catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
+  await listen("sync-update", async event => {
+    summary(event.payload, "Automatic sync");
+    try { await loadBackups(""); } catch (_) {}
+  });
   await listen("sync-log", event => log([event.payload]));
+  if (await invoke("is_startup_launch")) {
+    await invoke("hide_startup_window");
+    try {
+      const saved = await invoke("load_config");
+      if (saved) {
+        const message = await invoke("start_auto_sync", { config: saved });
+        autoRunning = true; log([message]); status("Auto-sync running", "running"); buttons();
+      } else log(["No saved settings; configure folders first."]);
+    } catch (error) { log(["Startup sync failed: " + error]); status("Startup sync failed", "warning"); }
+  }
 }
 init();

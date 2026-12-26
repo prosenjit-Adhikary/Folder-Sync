@@ -1,0 +1,89 @@
+name: Publish Folder Sync v1.2.0
+
+on:
+  push:
+    branches:
+      - feature/v1.2.0-advanced-sync
+    paths:
+      - '.github/workflows/release-v1.2.0.yml'
+      - 'docs/release-notes/v1.2.0.md'
+      - 'src-tauri/src/**'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/tauri.conf.json'
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check whether v1.2.0 is already published
+        id: existing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          if gh release view v1.2.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "Folder Sync v1.2.0 already exists; leaving the published asset unchanged."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wait for exact Windows build
+        id: build
+        if: steps.existing.outputs.already_published != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          for attempt in {1..80}; do
+            run=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=100" --jq '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | first // empty')
+            if [[ -n "$run" ]]; then
+              status=$(jq -r '.status' <<< "$run")
+              conclusion=$(jq -r '.conclusion // ""' <<< "$run")
+              if [[ "$status" == "completed" ]]; then
+                [[ "$conclusion" == "success" ]] || { echo "Windows build failed: $conclusion"; exit 1; }
+                echo "run_id=$(jq -r '.id' <<< "$run")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for exact-head Windows build."
+          exit 1
+
+      - name: Download exact-build installer artifact
+        if: steps.existing.outputs.already_published != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.build.outputs.run_id }}
+
+      - name: Publish verified v1.2.0 installer
+        if: steps.existing.outputs.already_published != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          (( ${#files[@]} == 1 )) || { echo "Expected exactly one installer."; exit 1; }
+          if gh release view v1.2.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v1.2.0 was created concurrently; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v1.2.0 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.2.0" --notes-file docs/release-notes/v1.2.0.md --latest

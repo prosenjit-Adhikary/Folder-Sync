@@ -51,6 +51,28 @@ pub fn replace_file_safely(temp:&Path,dst:&Path)->io::Result<()>{
     #[cfg(not(windows))]{fs::rename(temp,dst)}
 }
 
+
+#[cfg(windows)]
+pub fn set_internal_file_hidden(path:&Path,hidden:bool)->io::Result<()>{
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesW,SetFileAttributesW,FILE_ATTRIBUTE_HIDDEN,FILE_ATTRIBUTE_NORMAL};
+    let wide:Vec<u16>=path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe{
+        let attributes=GetFileAttributesW(wide.as_ptr());
+        if attributes==u32::MAX{return Err(io::Error::last_os_error());}
+        let updated=if hidden{
+            attributes|FILE_ATTRIBUTE_HIDDEN
+        }else{
+            let remaining=attributes&!FILE_ATTRIBUTE_HIDDEN;
+            if remaining==0{FILE_ATTRIBUTE_NORMAL}else{remaining}
+        };
+        if SetFileAttributesW(wide.as_ptr(),updated)==0{Err(io::Error::last_os_error())}else{Ok(())}
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_internal_file_hidden(_path:&Path,_hidden:bool)->io::Result<()>{Ok(())}
+
 #[cfg(windows)]
 pub fn startup_enabled()->bool{
     use winreg::{enums::HKEY_CURRENT_USER,RegKey};
@@ -67,7 +89,7 @@ pub fn set_startup(enable:bool)->Result<(),String>{
     let (key,_)=hkcu.create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").map_err(|e|e.to_string())?;
     if enable{
         let exe=std::env::current_exe().map_err(|e|e.to_string())?;
-        let cmd=format!("\\\"{}\\\"",exe.display());
+        let cmd=format!("\"{}\" --startup",exe.display());
         key.set_value("FolderSync",&cmd).map_err(|e|e.to_string())
     }else{
         match key.delete_value("FolderSync"){Ok(())=>Ok(()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(()),Err(e)=>Err(e.to_string())}

@@ -1,0 +1,58 @@
+name: Publish Folder Sync v1.1.1
+on:
+  push:
+    branches: [feature/windows-folder-sync]
+    paths: ['.github/workflows/release-v1.1.1.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for the exact Windows build
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          for attempt in {1..80}; do
+            run=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=100" --jq '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | first // empty')
+            if [[ -n "$run" ]]; then
+              status=$(jq -r '.status' <<< "$run")
+              conclusion=$(jq -r '.conclusion // ""' <<< "$run")
+              if [[ "$status" == "completed" ]]; then
+                [[ "$conclusion" == "success" ]] || { echo "Windows build failed: $conclusion"; exit 1; }
+                echo "run_id=$(jq -r '.id' <<< "$run")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for Windows build."
+          exit 1
+      - name: Download verified installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.build.outputs.run_id }}
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          (( ${#files[@]} == 1 )) || { echo "Expected exactly one installer."; exit 1; }
+          if gh release view v1.1.1 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v1.1.1 already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create v1.1.1 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.1.1" --notes "Windows x64 installer. Fixes the Windows app and desktop shortcut icon by generating the multi-resolution transparent ICO from the canonical SVG using the official Tauri icon generator during CI. Includes one-way/two-way update, startup option, and conflict protection. Two-way mode does not propagate deletions. See README for operating notes."
