@@ -3,6 +3,20 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 
+// A desktop window must not behave like a browser page: block WebView zoom gestures/shortcuts.
+document.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && ["+", "=", "-", "_", "0"].includes(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+window.addEventListener("wheel", event => {
+  if (event.ctrlKey) event.preventDefault();
+}, { passive: false });
+document.addEventListener("contextmenu", event => {
+  if (event.target === document.documentElement || event.target === document.body) event.preventDefault();
+});
+
 const $ = id => document.getElementById(id);
 let autoRunning = false;
 let syncing = false;
@@ -171,7 +185,6 @@ async function init() {
       $("interval").value = saved.interval_secs ?? 60;
     }
     $("startup").checked = await invoke("get_startup_enabled");
-    // Repair entries created by older versions with incorrectly escaped quotes.
     if ($("startup").checked) await invoke("set_startup_enabled", { enabled: true });
     updateModeUi();
     log(["Application ready. Settings loaded."]);

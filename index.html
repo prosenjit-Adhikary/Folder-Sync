@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#101827">
   <title>Folder Sync</title>
 </head>
@@ -35,10 +35,7 @@
           <aside class="settings">
             <label class="setting mode-setting">
               <span><b>Update mode</b><small>Choose sync direction</small></span>
-              <select id="mode">
-                <option value="one_way">One-way Update</option>
-                <option value="two_way">Two-way Update</option>
-              </select>
+              <select id="mode"><option value="one_way">One-way Update</option><option value="two_way">Two-way Update</option></select>
             </label>
             <label class="setting interval-setting">
               <span><b>Automatic interval</b><small>Repeat scan and update</small></span>
@@ -68,17 +65,17 @@
           <button id="toggleActivity" class="link" aria-expanded="false" aria-controls="activityContent">Show Activity</button>
         </div>
         <div id="activityContent" hidden>
-        <button id="clearLogs" class="link">Clear view</button>
-        <div class="stats">
-          <div><span>Copied</span><b id="copied">0</b></div>
-          <div><span>Skipped</span><b id="skipped">0</b></div>
-          <div><span>Errors</span><b id="errors">0</b></div>
-        </div>
-        <div id="logs" role="log" aria-live="polite"><p class="empty">Ready. Select folders, then choose Sync Now or Start Auto-Sync.</p></div>
+          <button id="clearLogs" class="link">Clear view</button>
+          <div class="stats">
+            <div><span>Copied</span><b id="copied">0</b></div>
+            <div><span>Skipped</span><b id="skipped">0</b></div>
+            <div><span>Errors</span><b id="errors">0</b></div>
+          </div>
+          <div id="logs" role="log" aria-live="polite"><p class="empty">Ready. Select folders, then choose Sync Now or Start Auto-Sync.</p></div>
         </div>
       </section>
     </main>
-    <footer><span>Folder Sync v1.1.2</span><span>Windows · Rust · Tauri</span></footer>
+    <footer><span>Folder Sync v1.1.3</span><span>Windows · Rust · Tauri</span></footer>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>
