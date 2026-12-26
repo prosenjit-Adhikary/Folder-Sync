@@ -99,8 +99,9 @@ fn load_config() -> Result<Option<SyncConfig>, String> {
 
 
 #[tauri::command]
-fn preview_sync(config: SyncConfig) -> Result<SyncSummary, String> {
+fn preview_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
     validate(&config)?;
+    let _guard = state.sync_gate.try_lock().map_err(|_| "A sync operation is already running.".to_string())?;
     Ok(build_preview(&config, &log_path()))
 }
 
@@ -132,7 +133,10 @@ fn delete_profile(name: String) -> Result<(), String> { remove_profile(&name) }
 fn list_backups() -> Result<Vec<BackupEntry>, String> { read_backups() }
 
 #[tauri::command]
-fn restore_backup(id: String) -> Result<String, String> { restore_saved_backup(&id) }
+fn restore_backup(id: String, state: State<'_, AppState>) -> Result<String, String> {
+    let _guard = state.sync_gate.try_lock().map_err(|_| "Cannot restore a backup while sync is active.".to_string())?;
+    restore_saved_backup(&id)
+}
 
 #[tauri::command]
 fn export_sync_history() -> Result<String, String> { write_sync_history() }
