@@ -22,7 +22,9 @@
         "minHeight": 560,
         "maxHeight": 1320,
         "resizable": false,
-        "visible": true
+        "visible": true,
+        "maximizable": false,
+        "minimizable": true
       }
     ],
     "security": {
