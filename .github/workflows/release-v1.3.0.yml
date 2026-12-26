@@ -1,0 +1,103 @@
+name: Publish Folder Sync v1.3.0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.3.0.yml'
+      - 'docs/release-notes/v1.3.0.md'
+      - 'index.html'
+      - 'package.json'
+      - 'src/**'
+      - 'src-tauri/**'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Verify release version and preserve existing releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p "require('./package.json').version")" = "1.3.0"
+          grep -Eq '^version = "1\.3\.0"$' src-tauri/Cargo.toml
+          grep -Eq '^[[:space:]]*"version":[[:space:]]*"1\.3\.0"' src-tauri/tauri.conf.json
+          if gh release view v1.3.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v1.3.0 already exists; refusing to overwrite."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin refs/tags/v1.3.0 >/dev/null 2>&1; then
+            echo "Tag v1.3.0 already exists; refusing to reuse it."
+            exit 1
+          fi
+
+      - name: Wait for the exact commit's successful Windows build
+        id: build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..80}; do
+            runs=$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$TARGET_SHA&per_page=100")
+            run=$(jq -c '[.workflow_runs[] | select(.name == "Build Windows installer" and .event == "push")] | first // empty' <<< "$runs")
+            if [[ -n "$run" ]]; then
+              status=$(jq -r '.status' <<< "$run")
+              conclusion=$(jq -r '.conclusion // ""' <<< "$run")
+              if [[ "$status" == "completed" ]]; then
+                [[ "$conclusion" == "success" ]] || { echo "Exact-head Windows build failed: $conclusion"; exit 1; }
+                echo "run_id=$(jq -r '.id' <<< "$run")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            sleep 15
+          done
+          echo "Timed out waiting for the exact-head Windows build."
+          exit 1
+
+      - name: Download the exact-build installer
+        uses: actions/download-artifact@v4
+        with:
+          name: Folder-Sync-Windows-Installer
+          path: release-assets
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.build.outputs.run_id }}
+
+      - name: Verify and publish the v1.3.0 installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-assets/*.exe)
+          (( ${#files[@]} == 1 )) || { echo "Expected exactly one Windows installer."; exit 1; }
+          [[ "$(basename "${files[0]}")" == "Folder.Sync_1.3.0_x64-setup.exe" ]] || {
+            echo "Unexpected installer filename: $(basename "${files[0]}")"
+            exit 1
+          }
+          test -s "${files[0]}"
+          (cd release-assets && sha256sum "$(basename "${files[0]}")" > SHA256SUMS.txt)
+          gh release create v1.3.0 "${files[0]}" release-assets/SHA256SUMS.txt \
+            --repo "$REPOSITORY" \
+            --target "$TARGET_SHA" \
+            --title "Folder Sync v1.3.0 — Picture Themes & Uninstall Protection" \
+            --notes-file docs/release-notes/v1.3.0.md

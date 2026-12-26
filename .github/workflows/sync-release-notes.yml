@@ -1,0 +1,35 @@
+name: Sync detailed notes to GitHub Releases
+
+on:
+  push:
+    branches:
+      - feature/v1.2.0-advanced-sync
+    paths:
+      - 'docs/release-notes/*.md'
+
+permissions:
+  contents: write
+
+jobs:
+  update-release-descriptions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
+      - name: Update published release descriptions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for note in docs/release-notes/v*.md; do
+            tag="$(basename "$note" .md)"
+            if gh release view "$tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
+              gh release edit "$tag" --repo "$REPOSITORY" --title "Folder Sync $tag" --notes-file "$note"
+              echo "Updated release notes for $tag"
+            else
+              echo "No published release for $tag yet; skipping."
+            fi
+          done

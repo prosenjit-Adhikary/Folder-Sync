@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+ <defs><linearGradient id="folder" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#42c8ff"/><stop offset="1" stop-color="#0878d8"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe16b"/><stop offset="1" stop-color="#ff9f00"/></linearGradient></defs>
+ <path fill="url(#folder)" d="M18 62a18 18 0 0 1 18-18h66l21 22h97a18 18 0 0 1 18 18v13H18z"/>
+ <path fill="url(#folder)" d="M18 88h220l-20 119a19 19 0 0 1-19 16H38a19 19 0 0 1-19-22z"/>
+ <path fill="url(#gold)" d="M87 124h67v-20l42 34-42 34v-20H87z"/>
+ <path fill="#fff" d="M169 178H102v20l-42-34 42-34v20h67z"/>
+</svg>

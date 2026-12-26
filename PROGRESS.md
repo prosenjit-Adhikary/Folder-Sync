@@ -1,72 +1,49 @@
 # Folder Sync progress
 
-Updated: 2026-12-22 (UTC)
+Updated: 2026-12-26
 
-## Released version
+## v1.3.0 integration and release
 
-- Product: Folder Sync v1.0.0
-- GitHub Release: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.0.0
-- Direct installer: https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.0.0/Folder.Sync_1.0.0_x64-setup.exe
-- Release asset: Folder.Sync_1.0.0_x64-setup.exe
-- Release asset size: 2,133,888 bytes.
-- Release asset SHA-256: 8ba698a2b4b6ec7826b32ca6b0b725164a64a4df3c6158e28bb929a6a6b0f82c
-- Release tag target / application build commit: d9a5ecf21bb2d555d263ba34a890274411643087
-- Pull Request #1 merged into main: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/1
-- PR squash merge commit: 53d517faf2df74e41a5bf94e6db86ed6cd964e4d
-- Post-release workflow maintenance commit: 0d13f8c4605be12638f863dbc9c44912b1ebacda (workflow-only; no app source change).
-- README, PROGRESS and RESUME were refreshed after publication; fetch the latest main head before continuing.
+- Integration PR: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/2
+- Integration branch: `feature/v1.3.0-mainline`
+- Integration commit before release automation/docs: `98030b3b2c1108266d13b9f8e268c924306b3c55`
+- Release automation/docs follow-up: exact branch head is recorded in the PR.
+- v1.3.0 release workflow publishes only after a successful Windows build for the exact main-branch release commit; it refuses to overwrite an existing v1.3.0 tag/release.
+- Application version is aligned at 1.3.0 in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json.
 
-## Final Windows verification
+## v1.3.0 feature set
 
-- Main Windows CI run #36: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315586
-- Result: successful frontend build, Rust tests, NSIS installer build and artifact upload.
-- Rust tests: 5 passed, 0 failed.
-- Final Windows job log contains no compiler warnings and no compiler errors.
-- GitHub release automation run #5: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51062315852
-- Release workflow: successful; installer download, single-installer verification and GitHub Release publication all passed.
-- Actions artifact ID: 17548597536
-- Actions artifact archive size: 2,115,375 bytes.
-- Actions artifact archive SHA-256: da3922bc7dbe64c7b34355314b976e620ff0e1267fddac5ab2f6446ecac9db5f
-- Artifact expires: 2027-01-21 13:00:42 UTC.
+- Picture Theme: PNG/JPG/JPEG/WebP upload, local storage, restore after restart and remove/reset.
+- Password-protected Windows uninstall using salted PBKDF2-HMAC-SHA256.
+- Manual uninstall password prompt integrated with the NSIS uninstall lifecycle; incorrect password or Cancel blocks manual removal.
+- In-place app update flow is exempt from uninstall password prompt.
+- Fixed window with maximize disabled.
+- Image hardening: 12 MiB cap, 10,000 px per side, 20 MP cap, format allow-list and full decode validation.
+- Restricted local Tauri asset protocol and restrictive CSP.
+- Retains v1.2.0 sync suite: preview, delete protection, backups/restore, resumable network retry, conflict policies, exclusions, JSONL history/CSV, profiles and bandwidth control.
 
-## Implemented features
+## Automated verification
 
-- [x] One-way Update: copy new and changed files from Source to Destination; never remove destination-only files.
-- [x] Two-way Update: copy new files in either direction; propagate a one-sided change using saved SHA-256 baseline.
-- [x] Conflict safety: concurrent different edits and one-sided deletion are reported; no side is silently overwritten and deletions are not propagated.
-- [x] Two-way history saved per folder pair under %LOCALAPPDATA%\FolderSync\state.
-- [x] Existing settings files default to One-way mode.
-- [x] Compact UI: 820px default window width, source/destination on the left and mode/interval/hash/startup options in the settings column.
-- [x] Header creator credit: “Made by Prosenjit Adhikary”.
-- [x] Warning cleanup: removed unnecessary parentheses in the tray icon pixel condition.
-- [x] Automatic interval uses the latest saved config on subsequent cycles.
-- [x] Windows NSIS installer and versioned GitHub Release published.
+- Feature-head Run #93: PASS — 24 Rust tests, KDF interoperability, frontend build, NSIS package and artifact upload.
+- Mainline integration Run #94 for `98030b3b2c1108266d13b9f8e268c924306b3c55`: PASS — all build/test/package/upload steps.
+- Run #97 validates release automation and docs follow-up at its exact commit; see PR #2 for the latest state.
+- Exact main-branch build is required again after merge; the release workflow waits for that exact SHA and uses only its artifact.
+- No historical v1.2.0 tag or installer is changed.
 
-## Two-way operating notes
+## Manual Windows acceptance — still outstanding
 
-- Two-way mode always uses SHA-256 even if the optional one-way verification checkbox was previously unchecked.
-- Baseline history is local to the current Windows user and folder pair. Use one running Folder Sync instance for a given pair, hosted from one PC.
-- If history is corrupt, the app fails closed. If history is absent, same-path files with different contents are conflicts rather than being guessed/overwritten.
-- A one-sided deletion is reported as a conflict; the surviving copy is preserved. If both copies are absent, the baseline entry is cleared.
-- Deletions are never synchronized.
+CI does not equal interactive acceptance on the end user's PC. The following remain to be checked on Windows 10/11:
+- Upload a picture theme, restart the application, confirm it persists, then remove it.
+- Set, change and remove the uninstall password.
+- Correct password permits uninstall; wrong password and Cancel block it.
+- An ordinary application upgrade does not trigger the uninstall password dialog.
+- Confirm the app remains available in Windows Installed Apps and the uninstaller entry works.
 
-## Remaining real-machine verification
+The uninstall password is a local-user confirmation barrier, not tamper-proof against a local administrator. Do not claim the interactive checks above passed until they have been observed on a real PC.
 
-CI and installer publication are verified, but a real Windows installation and real SMB/UNC test have not been performed in this session.
+## Release numbering
 
-- [ ] Install the released installer on Windows 10/11 and launch the app.
-- [ ] Smoke-test one-way copy/update to a local destination and a real UNC share.
-- [ ] Smoke-test two-way new-file propagation and edits made on either side.
-- [ ] Verify simultaneous conflicting edits preserve both copies and are clearly logged.
-- [ ] Verify one-sided deletion is reported without deleting the surviving copy.
-- [ ] Verify tray behavior, close-to-tray, Windows startup registration, offline-share retry and access-denied behavior.
-- [ ] Exercise replacement/rollback failure paths on a real SMB server before describing the app as production-ready.
-
-## Resume protocol
-
-1. Read this file and RESUME.md.
-2. Fetch the latest main head from GitHub before making changes.
-3. For any app-source change, increment the app version and update the release tag/workflow deliberately; do not overwrite v1.0.0.
-4. Keep the two-way mode's non-overwrite and no-delete safeguards intact.
-5. Validate new code using Windows CI and publish a versioned installer only after build and tests succeed.
-6. Distinguish CI success, installer publication and real-machine runtime verification.
+- v1.2.0 is the published advanced-sync feature release.
+- v1.2.1 remains available for patch-only fixes on the v1.2 line; do not put the new v1.3.0 features under that patch version.
+- v1.3.0 is the next feature release; patches on that line use v1.3.1 onward.
+- Preserve all published historical tags/assets.

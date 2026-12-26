@@ -57,7 +57,7 @@ No official v1.1.3 tag, GitHub Release or installer is published. There is no do
 
 No official v1.1.5 tag, GitHub Release or installer is published. v1.1.5 must not be presented as a download or as a replacement for v1.2.0.
 
-## v1.2.0 — Advanced Sync & Safety feature release (current)
+## v1.2.0 — Advanced Sync & Safety feature release
 
 **[Download Folder.Sync_1.2.0_x64-setup.exe](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.2.0/Folder.Sync_1.2.0_x64-setup.exe)** · [Release page and full notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.2.0)
 
@@ -75,6 +75,22 @@ Includes the core v1.0.x–v1.1.x functionality plus:
 
 This is a full Windows x64 installer, not an incremental patch. Unit tests cover implemented preview, safety, exclusion, conflict and resumable-transfer logic. Real SMB outage/reconnect, forced-process-termination and reboot recovery remain environment-dependent and must be tested on a Windows PC with an SMB server.
 
+
+## v1.3.0 — Picture Themes & Uninstall Protection (current)
+
+**[Download Folder.Sync_1.3.0_x64-setup.exe](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release page and full notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
+
+Includes the complete v1.2.0 advanced synchronization suite plus:
+
+1. **Picture Theme** — upload PNG, JPG/JPEG or WebP as the application background; the picture is stored locally, restored after restart and removable from settings.
+2. **Password-protected Windows uninstall** — optional salted PBKDF2-HMAC-SHA256 password record; current password required to change or remove protection.
+3. **Windows uninstaller integration** — standard NSIS uninstall registration and a password dialog for manual uninstall; failed verification or Cancel blocks removal.
+4. **Upgrade compatibility** — in-place application update mode is exempt from the uninstall prompt.
+5. **Fixed native window** — maximize disabled to prevent background/layout mismatch.
+6. **Image and asset hardening** — 12 MiB input limit, 10,000 px maximum side, 20-megapixel maximum, full decode validation and a scoped local asset protocol.
+
+The exact-head Windows CI passed frontend build, 24 Rust tests, PowerShell/Rust KDF compatibility, NSIS installer build and artifact upload. Interactive picture rendering and uninstaller acceptance on the end user's Windows PC remain environment-dependent and are not claimed as verified by CI.
+
 ## Versioning policy
 
 Folder Sync uses MAJOR.MINOR.PATCH and the following rules:
@@ -83,6 +99,6 @@ Folder Sync uses MAJOR.MINOR.PATCH and the following rules:
 - Increase **PATCH** for bug fixes and small corrections on the current feature line: 1.2.0 → 1.2.1 → 1.2.2.
 - Increase **MAJOR** only for an intentional major/breaking release: 1.x.x → 2.0.0.
 - Compare version components numerically: 1.9.0 < 1.10.0 < 2.0.0. Do not sort version strings alphabetically.
-- After v1.2.0, the next bug-fix release is v1.2.1; the next feature release is v1.3.0.
+- After v1.2.0, v1.2.1 is reserved for patch-only maintenance on the v1.2 line. The next feature release is v1.3.0. After v1.3.0, patch releases use v1.3.1 and the next feature release is v1.4.0.
 - Application metadata, installer filename, Git tag and GitHub Release title must all use the same app version. Tauri and other dependency versions are separate.
 - Already published historical tags and download links are retained; this policy governs new releases.
