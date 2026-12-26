@@ -2,7 +2,12 @@ name: Publish Folder Sync v1.1.4
 on:
   push:
     branches: [feature/windows-folder-sync]
-    paths: ['.github/workflows/release-v1.1.4.yml']
+    paths:
+      - '.github/workflows/release-v1.1.4.yml'
+      - 'src-tauri/src/**'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/tauri.conf.json'
+      - 'package.json'
 permissions:
   actions: read
   contents: write

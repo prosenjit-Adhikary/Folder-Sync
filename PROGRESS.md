@@ -9,5 +9,6 @@ Updated: 2026-12-26
 - Resume validates the checkpoint and re-hashes the saved prefix before seeking to the recorded byte offset. Uncheckpointed tail bytes are truncated; a stale/corrupt checkpoint or changed source safely restarts that file.
 - Each completed chunk is flushed and synced before its checkpoint advances. Final SHA-256 must match the source before the partial file is atomically installed; the prior destination remains intact until then.
 - Ignore Folder Sync reserved internal partial/checkpoint/backup artifacts during one-way and two-way scans. Internal partial and checkpoint files are marked hidden on Windows.
-- Add recovery tests for a checkpointed interrupted transfer, stale source fingerprint, truncation of uncheckpointed tail data, and reserved-artifact exclusion.
+- Add recovery tests for a checkpointed interrupted transfer, stale source fingerprint, tampered-prefix rejection, truncation of uncheckpointed tail data, on-disk final SHA-256 verification, and reserved-artifact exclusion.
+- The first v1.1.4 Windows test attempt exposed a Vec<u8>-versus-hex-String comparison in final transfer verification. Corrected by hashing the persisted part from disk, hex-encoding both digests, and rechecking source metadata after hashing.
 - Do not claim release complete until the exact commit's Windows CI, Rust tests and NSIS artifact publication succeed. Real SMB disconnect/power-loss behavior still requires a Windows machine-side smoke test.

@@ -399,8 +399,17 @@ fn copy_with_resume(src:&Path,dst:&Path)->io::Result<()>{
         return Err(io::Error::new(io::ErrorKind::Other,"Source changed during transfer; partial data discarded and the next retry will start with a fresh checkpoint"));
     }
 
-    let source_hash=hash_file(src)?;
-    let part_hash=hash_hex(&prefix);
+    // Re-read the persisted partial from disk instead of trusting only the
+    // in-memory digest; this detects destination-side storage corruption too.
+    let source_hash=hex::encode(hash_file(src)?);
+    let part_hash=hex::encode(hash_file(&part)?);
+    let source_final=fs::metadata(src)?;
+    if source_final.len()!=source_size||modified_ns(&source_final)!=source_modified{
+        drop(output);
+        let _=remove_if_exists(&part);
+        let _=remove_if_exists(&checkpoint_path);
+        return Err(io::Error::new(io::ErrorKind::Other,"Source changed during final verification; partial data discarded"));
+    }
     if source_hash!=part_hash{
         drop(output);
         let _=remove_if_exists(&part);
@@ -793,6 +802,32 @@ mod tests{
 
         copy_retry(&source,&destination).unwrap();
         assert_eq!(fs::read(&destination).unwrap(),replacement);
+        assert!(!part.exists());
+        assert!(!checkpoint.exists());
+    }
+
+
+    #[test]fn tampered_resume_prefix_is_rejected_and_restarted(){
+        let t=Temp::new();
+        let source_root=t.0.join("source");
+        let destination_root=t.0.join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination_root).unwrap();
+        let source=source_root.join("large.bin");
+        let destination=destination_root.join("large.bin");
+        let payload=vec![0x37u8;RESUME_CHUNK_SIZE+73];
+        fs::write(&source,&payload).unwrap();
+        fs::write(&destination,b"previous good copy").unwrap();
+        let (part,checkpoint)=seed_partial_transfer(&source,&destination,RESUME_CHUNK_SIZE as u64);
+
+        let mut tampered=OpenOptions::new().write(true).open(&part).unwrap();
+        tampered.seek(SeekFrom::Start(0)).unwrap();
+        tampered.write_all(b"corrupt").unwrap();
+        tampered.sync_all().unwrap();
+        drop(tampered);
+
+        copy_retry(&source,&destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(),payload);
         assert!(!part.exists());
         assert!(!checkpoint.exists());
     }

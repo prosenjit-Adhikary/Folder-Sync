@@ -7,7 +7,7 @@ Base branch: main
 ## Current work
 - Keep ongoing development on feature/windows-folder-sync. Do not merge to main until exact-head Windows build, tests, installer and Windows runtime checks are complete.
 - v1.1.3 fixed-size UI code is present on the feature branch, but its Windows build failed in Rust tests because the direct Windows-only winreg dependency was omitted from Cargo.toml. The job log showed E0432/E0433 from src/win_replace.rs; installer build was skipped.
-- v1.1.4 restores that dependency and adds resumable per-file transfer checkpoints. Inspect the latest branch head before every further write.
+- v1.1.4 restores that dependency and adds resumable per-file transfer checkpoints. The first v1.1.4 CI attempt caught a raw-byte digest vs hex-string comparison; final verification now re-hashes the persisted partial from disk and validates source metadata again after hashing. A test also tampers with the saved prefix and verifies safe restart. Inspect the latest branch head before every further write.
 - Default app window is fixed at 820 logical px width; 560 px collapsed height and 760 px Activity-expanded height. Native resizing and browser-style zoom are disabled.
 
 ## Resumable transfer design
