@@ -33,7 +33,10 @@ fs_uninstall_password_done:
 !macro NSIS_HOOK_POSTUNINSTALL
   ; Remove only the uninstall password record; leave other user data intact.
   ${If} $UpdateMode <> 1
-    Delete "$LOCALAPPDATA\FolderSync\uninstall-password.ini"
-    RMDir "$LOCALAPPDATA\FolderSync"
+    ReadEnvStr $R0 "LOCALAPPDATA"
+    StrCmp $R0 "" fs_uninstall_password_cleanup_done
+    Delete "$R0\FolderSync\uninstall-password.ini"
+    RMDir "$R0\FolderSync"
+  fs_uninstall_password_cleanup_done:
   ${EndIf}
 !macroend
