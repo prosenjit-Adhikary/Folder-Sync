@@ -110,7 +110,43 @@
             <button id="refreshBackups" class="muted">Refresh</button>
             <button id="restoreBackup" class="primary">Restore Selected</button>
           </div>
-          <p class="advanced-note">Profiles, backup history and reports are stored under %LOCALAPPDATA%\FolderSync. Deletions are never automatically propagated.</p>
+          <section class="extra-section" aria-labelledby="appearanceTitle">
+            <div class="extra-heading">
+              <span><b id="appearanceTitle">Picture Theme</b><small>Upload a picture to use it as the app background.</small></span>
+            </div>
+            <div class="extra-actions">
+              <button id="uploadBackground" class="primary">Upload Picture</button>
+              <button id="clearBackground" class="muted">Remove Picture</button>
+              <span id="backgroundStatus" class="extra-status" aria-live="polite">Using the default theme</span>
+            </div>
+            <p class="extra-note">PNG, JPG/JPEG or WebP · maximum 12 MB · kept locally on this PC.</p>
+          </section>
+          <section class="extra-section" aria-labelledby="uninstallTitle">
+            <div class="extra-heading">
+              <span><b id="uninstallTitle">Windows Uninstall Password</b><small>Protect the normal Windows Installed Apps uninstall action.</small></span>
+              <span id="uninstallStatus" class="extra-status" aria-live="polite">Checking...</span>
+            </div>
+            <div class="uninstall-grid">
+              <label id="currentPasswordWrap" class="uninstall-field" hidden>
+                <span>Current password</span>
+                <input id="currentUninstallPassword" type="password" autocomplete="current-password" maxlength="128" placeholder="Current password">
+              </label>
+              <label class="uninstall-field">
+                <span>New password</span>
+                <input id="newUninstallPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="8-128 characters">
+              </label>
+              <label class="uninstall-field">
+                <span>Confirm new password</span>
+                <input id="confirmUninstallPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Re-enter new password">
+              </label>
+            </div>
+            <div class="extra-actions">
+              <button id="saveUninstallPassword" class="primary">Set / Change Password</button>
+              <button id="removeUninstallPassword" class="danger" disabled>Remove Password</button>
+            </div>
+            <p class="extra-note">Only a salted PBKDF2-SHA256 hash is saved; the password is never stored as plain text. The normal Windows uninstall entry remains available under Settings → Apps → Installed apps. This is a confirmation guard, not protection against a local administrator manually removing app files.</p>
+          </section>
+          <p class="advanced-note">Profiles, backup history and reports are stored under %LOCALAPPDATA%\\FolderSync. Deletions are never automatically propagated.</p>
         </details>
       </section>
 
@@ -133,7 +169,7 @@
         </div>
       </section>
     </main>
-    <footer><span>Folder Sync v1.2.0</span><span>Windows · Rust · Tauri</span></footer>
+    <footer><span>Folder Sync v1.3.0</span><span>Windows · Rust · Tauri</span></footer>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>
