@@ -173,11 +173,17 @@ pub fn restore_backup(id:&str)->Result<String,String>{
     if result.is_err(){let _=remove_if_exists(&temporary);}result
 }
 fn csv_field(value:Option<&serde_json::Value>)->String{
-    let text=match value{
+    let mut text=match value{
         Some(serde_json::Value::String(value))=>value.clone(),
         Some(serde_json::Value::Null)|None=>String::new(),
         Some(value)=>value.to_string(),
     };
+    if matches!(value,Some(serde_json::Value::String(_)))
+        &&matches!(text.trim_start().chars().next(),Some('='|'+'|'-'|'@'|'\\t'|'\\r'))
+    {
+        // Quoting alone does not prevent spreadsheet formula execution.
+        text.insert(0,'\\'');
+    }
     format!("\"{}\"",text.replace('"',"\"\""))
 }
 
@@ -412,9 +418,17 @@ fn wildcard_match(pattern:&str,text:&str)->bool{
     let text_chars=t.chars().collect::<Vec<_>>();
     let (mut pi,mut ti,mut star,mut retry)=(0usize,0usize,None,0usize);
     while ti<text_chars.len(){
-        if pi<pattern_chars.len()&&(pattern_chars[pi]=='?'||pattern_chars[pi]==text_chars[ti]){pi+=1;ti+=1;}
+        let current=text_chars[ti];
+        if pi<pattern_chars.len()
+            &&((pattern_chars[pi]=='?'&&current!='/')||pattern_chars[pi]==current)
+        {pi+=1;ti+=1;}
         else if pi<pattern_chars.len()&&pattern_chars[pi]=='*'{star=Some(pi);pi+=1;retry=ti;}
-        else if let Some(star_index)=star{pi=star_index+1;retry+=1;ti=retry;}
+        else if let Some(star_index)=star{
+            // A single '*' never consumes a path separator. Directory
+            // recursion is expressed by matching each directory prefix.
+            if retry>=text_chars.len()||text_chars[retry]=='/'{return false;}
+            pi=star_index+1;retry+=1;ti=retry;
+        }
         else{return false;}
     }
     while pi<pattern_chars.len()&&pattern_chars[pi]=='*'{pi+=1;}
@@ -1150,10 +1164,12 @@ mod tests{
         assert_eq!(fs::read_to_string(path).unwrap().lines().count(),10);
     }
 
-    #[test]fn csv_fields_escape_quotes_commas_and_newlines(){
+    #[test]fn csv_fields_escape_quotes_commas_and_prevent_formula_injection(){
         let value=serde_json::Value::String("office, \"north\"\nfolder".into());
         assert_eq!(csv_field(Some(&value)),"\"office, \"\"north\"\"\nfolder\"");
         assert_eq!(csv_field(None),"\"\"");
+        let formula=serde_json::Value::String(" =HYPERLINK(\"https://example.invalid\")".into());
+        assert!(csv_field(Some(&formula)).starts_with("\"' =HYPERLINK("));
     }
 
     #[test]fn backup_validation_detects_corruption_and_accepts_legacy_manifest(){
@@ -1365,10 +1381,13 @@ mod tests{
         fs::write(b.join("only-destination.txt"),b"keep").unwrap();
         let result=run_sync(&cfg(&a,&b),&t.0.join("log"));assert!(b.join("only-destination.txt").exists());assert_eq!(result.protected,1);
     }
-    #[test]fn wildcard_rules_match_basename_nested_paths_and_unicode_characters(){
+    #[test]fn wildcard_rules_match_basename_nested_paths_unicode_and_path_separators(){
         assert!(is_excluded_relative(Path::new("dir/cache.tmp"),&["*.tmp".into()]));
         assert!(is_excluded_relative(Path::new("node_modules/pkg/index.js"),&["node_modules".into()]));
         assert!(wildcard_match("?.txt","é.txt"));
+        assert!(wildcard_match("foo*bar","fooxbar"));
+        assert!(!wildcard_match("foo?bar","foo/bar"));
+        assert!(!wildcard_match("foo*bar","foo/bar"));
         assert!(!is_excluded_relative(Path::new("src/main.rs"),&["*.tmp".into()]));
     }
 
