@@ -5,8 +5,6 @@ use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions}
 use walkdir::WalkDir;
 use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 
-const RETRIES:u32=3;
-const RETRY_DELAY:Duration=Duration::from_secs(5);
 const RESUME_CHUNK_SIZE:usize=8*1024*1024;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
 
@@ -443,7 +441,6 @@ fn new_transfer_checkpoint(
     }
 }
 
-fn copy_retry(src:&Path,dst:&Path)->io::Result<()>{retry_transfer(src,dst,RETRIES,RETRY_DELAY,0,false)}
 fn copy_retry_with_config(src:&Path,dst:&Path,config:&SyncConfig)->io::Result<()>{
     retry_transfer(src,dst,config.network_retries,Duration::from_secs(config.retry_delay_secs),config.max_bandwidth_kbps,config.version_backup)
 }
@@ -459,7 +456,6 @@ fn retry_transfer(src:&Path,dst:&Path,retries:u32,delay:Duration,bandwidth_kbps:
     }
     Err(last)
 }
-fn copy_with_resume(src:&Path,dst:&Path)->io::Result<()>{copy_with_resume_options(src,dst,0,false)}
 fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enabled:bool)->io::Result<()>{
     let source_before=fs::metadata(src)?;
     if !source_before.is_file(){
@@ -1117,7 +1113,7 @@ mod tests{
         drop(partial);
 
         assert_eq!(fs::read(&destination).unwrap(),b"previous complete destination");
-        copy_retry(&source,&destination).unwrap();
+        copy_with_resume_options(&source,&destination,0,false).unwrap();
         assert_eq!(fs::read(&destination).unwrap(),payload);
         assert!(!part.exists());
         assert!(!checkpoint.exists());
@@ -1136,7 +1132,7 @@ mod tests{
         let replacement=vec![0x22u8;RESUME_CHUNK_SIZE+32];
         fs::write(&source,&replacement).unwrap();
 
-        copy_retry(&source,&destination).unwrap();
+        copy_with_resume_options(&source,&destination,0,false).unwrap();
         assert_eq!(fs::read(&destination).unwrap(),replacement);
         assert!(!part.exists());
         assert!(!checkpoint.exists());
@@ -1162,7 +1158,7 @@ mod tests{
         tampered.sync_all().unwrap();
         drop(tampered);
 
-        copy_retry(&source,&destination).unwrap();
+        copy_with_resume_options(&source,&destination,0,false).unwrap();
         assert_eq!(fs::read(&destination).unwrap(),payload);
         assert!(!part.exists());
         assert!(!checkpoint.exists());
