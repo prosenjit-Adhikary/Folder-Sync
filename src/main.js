@@ -327,49 +327,125 @@ $("clearBackground").onclick = async () => {
     log(["THEME ERROR: " + error]);
   }
 };
+let uninstallMode = "";
+function clearUninstallPasswordForm() {
+  for (const id of ["currentUninstallPassword", "newUninstallPassword", "confirmUninstallPassword"]) $(id).value = "";
+  document.querySelectorAll("[data-password-toggle]").forEach(button => {
+    const input = $(button.dataset.passwordToggle);
+    if (input) input.type = "password";
+    button.textContent = "Show";
+    button.setAttribute("aria-pressed", "false");
+  });
+}
+function uninstallMessage(message, kind = "") {
+  const output = $("uninstallMessage");
+  output.textContent = message;
+  output.dataset.kind = kind;
+}
 async function refreshUninstallPasswordStatus() {
   const enabled = await invoke("uninstall_password_enabled");
-  $("currentPasswordWrap").hidden = !enabled;
-  $("removeUninstallPassword").disabled = !enabled;
-  $("uninstallStatus").textContent = enabled ? "Password protection enabled" : "No password set";
+  $("uninstallActionsHome").hidden = false;
+  $("uninstallEditor").hidden = true;
+  $("enableUninstallPassword").hidden = enabled;
+  $("changeUninstallPassword").hidden = !enabled;
+  $("removeUninstallPassword").hidden = !enabled;
+  $("uninstallStatus").textContent = enabled ? "Password protection is active" : "Password protection is off";
+  $("uninstallDescription").textContent = enabled
+    ? "A password is required before a normal Windows uninstall."
+    : "Protect the normal Windows uninstall action with a password.";
+  $("uninstallState").textContent = enabled ? "PROTECTED" : "NOT PROTECTED";
+  $("uninstallState").dataset.state = enabled ? "enabled" : "disabled";
+  $("uninstallShield").textContent = enabled ? "✓" : "!";
+  uninstallMode = "";
 }
+function openUninstallEditor(mode) {
+  uninstallMode = mode;
+  clearUninstallPasswordForm();
+  $("uninstallActionsHome").hidden = true;
+  $("uninstallEditor").hidden = false;
+  $("currentPasswordWrap").hidden = mode === "enable";
+  $("newPasswordWrap").hidden = mode === "remove";
+  $("confirmPasswordWrap").hidden = mode === "remove";
+  $("uninstallPolicy").textContent = mode === "remove"
+    ? "Enter the current password to confirm removal of uninstall protection."
+    : "Use 8–128 printable ASCII characters. Changing an existing password requires the current password.";
+  $("saveUninstallPassword").textContent = mode === "enable"
+    ? "Enable protection" : (mode === "change" ? "Save new password" : "Confirm removal");
+  $("saveUninstallPassword").className = mode === "remove" ? "danger" : "primary";
+  uninstallMessage(mode === "remove"
+    ? "Protection remains active until the current password is verified."
+    : "Your password is stored as a salted hash on this PC.");
+  const first = mode === "enable" ? "newUninstallPassword" : "currentUninstallPassword";
+  $(first).focus();
+}
+$("enableUninstallPassword").onclick = () => openUninstallEditor("enable");
+$("changeUninstallPassword").onclick = () => openUninstallEditor("change");
+$("removeUninstallPassword").onclick = () => openUninstallEditor("remove");
+$("cancelUninstallEdit").onclick = async () => {
+  clearUninstallPasswordForm();
+  try { await refreshUninstallPasswordStatus(); }
+  catch (error) { uninstallMessage("Could not refresh protection status: " + error, "warning"); }
+};
+document.querySelectorAll("[data-password-toggle]").forEach(button => {
+  button.addEventListener("click", () => {
+    const input = $(button.dataset.passwordToggle);
+    if (!input) return;
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    button.textContent = visible ? "Hide" : "Show";
+    button.setAttribute("aria-pressed", String(visible));
+  });
+});
 $("saveUninstallPassword").onclick = async () => {
   const currentPassword = $("currentUninstallPassword").value;
   const newPassword = $("newUninstallPassword").value;
   const confirmation = $("confirmUninstallPassword").value;
-  try {
-    await invoke("set_uninstall_password", {
-      currentPassword: currentPassword || null,
-      newPassword,
-      confirmation
-    });
-    $("currentUninstallPassword").value = "";
-    $("newUninstallPassword").value = "";
-    $("confirmUninstallPassword").value = "";
-    await refreshUninstallPasswordStatus();
-    log(["Windows uninstall password saved."]);
-  } catch (error) {
-    $("uninstallStatus").textContent = "Password update failed";
-    log(["UNINSTALL PASSWORD ERROR: " + error]);
-  }
-};
-$("removeUninstallPassword").onclick = async () => {
-  const currentPassword = $("currentUninstallPassword").value;
-  if (!currentPassword) {
-    $("uninstallStatus").textContent = "Enter the current password first";
+  const mode = uninstallMode;
+  if (!mode) return;
+  if ((mode === "change" || mode === "remove") && !currentPassword) {
+    uninstallMessage("Enter the current password to continue.", "warning");
+    $("currentUninstallPassword").focus();
     return;
   }
-  if (!confirm("Remove the password required by the Windows uninstaller?")) return;
+  if (mode !== "remove") {
+    if (newPassword.length < 8 || newPassword.length > 128 || !/^[\x20-\x7e]+$/.test(newPassword)) {
+      uninstallMessage("Use 8–128 printable ASCII characters for the new password.", "warning");
+      $("newUninstallPassword").focus();
+      return;
+    }
+    if (newPassword !== confirmation) {
+      uninstallMessage("The new password and confirmation do not match.", "warning");
+      $("confirmUninstallPassword").focus();
+      return;
+    }
+  } else if (!confirm("Remove uninstall password protection? Windows will no longer ask for a password before uninstalling Folder Sync.")) {
+    return;
+  }
+  const button = $("saveUninstallPassword");
+  button.disabled = true;
   try {
-    await invoke("remove_uninstall_password", { currentPassword });
-    $("currentUninstallPassword").value = "";
-    $("newUninstallPassword").value = "";
-    $("confirmUninstallPassword").value = "";
+    if (mode === "remove") {
+      await invoke("remove_uninstall_password", { currentPassword });
+    } else {
+      await invoke("set_uninstall_password", {
+        currentPassword: mode === "change" ? currentPassword : null,
+        newPassword,
+        confirmation
+      });
+    }
+    clearUninstallPasswordForm();
     await refreshUninstallPasswordStatus();
-    log(["Windows uninstall password removed."]);
+    uninstallMessage(mode === "remove"
+      ? "Uninstall password protection has been removed."
+      : (mode === "change" ? "Your uninstall password has been changed." : "Uninstall password protection is now enabled."),
+      "success");
+    log([mode === "remove" ? "Windows uninstall password protection removed."
+      : (mode === "change" ? "Windows uninstall password changed." : "Windows uninstall password enabled.")]);
   } catch (error) {
-    $("uninstallStatus").textContent = "Password removal failed";
+    uninstallMessage(String(error), "warning");
     log(["UNINSTALL PASSWORD ERROR: " + error]);
+  } finally {
+    button.disabled = false;
   }
 };
 

@@ -124,3 +124,42 @@ body.photo-theme .info-popover{background:rgba(16,29,46,.96)}
 @media(prefers-reduced-motion:reduce){
   .pill.transferring i{animation:none}
 }
+
+
+/* Professional uninstall protection and password-management panel. */
+.uninstall-card{padding:10px;border:1px solid #34465f;border-radius:10px;background:rgba(13,24,40,.68)}
+.uninstall-summary{display:flex;align-items:center;gap:9px;padding-bottom:9px;border-bottom:1px solid #2a3a50}
+.uninstall-shield{width:29px;height:29px;flex:none;display:grid;place-items:center;border-radius:9px;background:#174d3d;color:#79e0b7;font-size:15px;font-weight:800}
+.uninstall-summary-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.uninstall-summary-copy strong{font-size:10px;color:#e7f0fb}
+.uninstall-summary-copy span{font-size:8px;line-height:1.35;color:#91a3ba}
+.security-state{flex:none;padding:4px 7px;border:1px solid #52647d;border-radius:99px;font-size:7px;font-weight:800;letter-spacing:.55px;color:#a9b6c9;background:#1a2637}
+.security-state[data-state=enabled]{border-color:#26775c;color:#86e1bc;background:#153b31}
+.security-state[data-state=disabled]{border-color:#66563b;color:#e6c38a;background:#342b1d}
+.uninstall-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:9px}
+.uninstall-actions button{padding:6px 9px;font-size:9px}
+.uninstall-actions[hidden],.uninstall-actions button[hidden]{display:none!important}
+#uninstallEditor[hidden]{display:none!important}
+.uninstall-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.uninstall-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.uninstall-field span{font-size:9px;color:#bdc9d8;font-weight:600}
+.password-field{display:flex;align-items:center;gap:4px;min-width:0;border:1px solid #35465e;border-radius:7px;background:#0b1423}
+.password-field:focus-within{border-color:#58bce9;box-shadow:0 0 0 2px #58bce922}
+.password-field input{flex:1;width:0;min-width:0;border:0;outline:0;background:transparent;color:#edf4fc;padding:7px 8px;font-size:9px}
+.password-visibility{flex:none;margin-right:4px;padding:4px 6px;border:0;background:transparent;color:#83bde0;font-size:8px}
+.password-visibility:hover{background:#20354c}
+.uninstall-policy{margin-top:8px;color:#8295ad;font-size:8px;line-height:1.4}
+.uninstall-message{min-height:24px;margin-top:8px;padding:6px 8px;border:1px solid #2d4058;border-radius:7px;background:rgba(14,27,43,.7);color:#9eb1c8;font-size:8px;line-height:1.4}
+.uninstall-message[data-kind=success]{border-color:#28694f;color:#91e2bd;background:#15372d}
+.uninstall-message[data-kind=warning]{border-color:#765b38;color:#f0c988;background:#392d1e}
+body.photo-theme .uninstall-card{background:rgba(11,19,32,.52);border-color:rgba(148,171,198,.40)}
+body.photo-theme .uninstall-message{background:rgba(14,27,43,.58)}
+@media(max-height:390px){
+  .uninstall-card{padding:7px}
+  .uninstall-summary{padding-bottom:6px}
+  .uninstall-grid{gap:5px;margin-top:7px}
+  .password-field input{padding-top:5px;padding-bottom:5px}
+  .uninstall-policy{margin-top:5px}
+  .uninstall-message{margin-top:5px;padding:4px 7px}
+  .uninstall-actions{margin-top:6px}
+}
