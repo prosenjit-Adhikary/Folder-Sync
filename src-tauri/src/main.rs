@@ -3,7 +3,7 @@
 mod sync_engine;
 mod win_replace;
 
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}};
 use std::{thread, time::Duration};
 use sync_engine::{
     SyncConfig, SyncSummary, BackupEntry, run_sync, preview_sync as build_preview, log_path,
@@ -18,23 +18,32 @@ use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}
 
 struct AppState {
     auto_running: Arc<AtomicBool>,
+    auto_generation: Arc<AtomicU64>,
+    auto_control: Arc<Mutex<()>>,
     sync_gate: Arc<Mutex<()>>,
     latest_config: Arc<Mutex<Option<SyncConfig>>>,
+}
+
+fn auto_worker_active(running:&AtomicBool,generation:&AtomicU64,worker_generation:u64)->bool{
+    running.load(Ordering::SeqCst)&&generation.load(Ordering::SeqCst)==worker_generation
 }
 
 #[tauri::command]
 fn manual_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
     validate(&config)?;
+    let _guard = state.sync_gate.try_lock().map_err(|_| "A sync operation is already running.".to_string())?;
     {
         let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
         *latest = Some(config.clone());
     }
-    let _guard = state.sync_gate.try_lock().map_err(|_| "A sync operation is already running.".to_string())?;
     Ok(run_sync(&config, &log_path()))
 }
 
 #[tauri::command]
 fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: SyncConfig) -> Result<String, String> {
+    // Serialize start/stop transitions so a fast restart cannot leave two
+    // scheduler threads alive for the same configuration.
+    let _control = state.auto_control.lock().map_err(|e| e.to_string())?;
     validate(&config)?;
     {
         let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
@@ -45,10 +54,12 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
     }
 
     let running = Arc::clone(&state.auto_running);
+    let generation = Arc::clone(&state.auto_generation);
+    let worker_generation = generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
     let latest_config = Arc::clone(&state.latest_config);
     let sync_gate = Arc::clone(&state.sync_gate);
     thread::spawn(move || {
-        while running.load(Ordering::SeqCst) {
+        while auto_worker_active(&running, &generation, worker_generation) {
             let current = latest_config.lock().ok().and_then(|value| value.clone());
             let interval = current.as_ref().map(|value| value.interval_secs).unwrap_or(60).clamp(10, 86_400);
             if let Some(current_config) = current {
@@ -64,21 +75,27 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
             }
 
             for _ in 0..interval {
-                if !running.load(Ordering::SeqCst) { break; }
+                if !auto_worker_active(&running, &generation, worker_generation) { break; }
                 thread::sleep(Duration::from_secs(1));
             }
         }
-        running.store(false, Ordering::SeqCst);
-        let _ = app.emit("sync-log", "Automatic sync stopped.");
+        // An obsolete worker must never clear the state of a newer worker.
+        if generation.load(Ordering::SeqCst) == worker_generation {
+            running.store(false, Ordering::SeqCst);
+            let _ = app.emit("sync-log", "Automatic sync stopped.");
+        }
     });
 
     Ok("Auto-sync started. First scan is starting.".into())
 }
 
 #[tauri::command]
-fn stop_auto_sync(state: State<'_, AppState>) -> String {
+fn stop_auto_sync(state: State<'_, AppState>) -> Result<String, String> {
+    let _control = state.auto_control.lock().map_err(|e| e.to_string())?;
+    // Invalidate the current worker before allowing a subsequent start.
+    state.auto_generation.fetch_add(1, Ordering::SeqCst);
     state.auto_running.store(false, Ordering::SeqCst);
-    "Stop requested. An active file operation is allowed to finish safely.".into()
+    Ok("Stop requested. An active file operation is allowed to finish safely.".into())
 }
 
 #[tauri::command]
@@ -177,6 +194,8 @@ fn set_window_panels(window: tauri::WebviewWindow, activity_expanded: bool, adva
 
 fn main() {
     let auto_running = Arc::new(AtomicBool::new(false));
+    let auto_generation = Arc::new(AtomicU64::new(0));
+    let auto_control = Arc::new(Mutex::new(()));
     let sync_gate = Arc::new(Mutex::new(()));
     let latest_config = Arc::new(Mutex::new(None));
 
@@ -184,6 +203,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             auto_running: Arc::clone(&auto_running),
+            auto_generation: Arc::clone(&auto_generation),
+            auto_control: Arc::clone(&auto_control),
             sync_gate: Arc::clone(&sync_gate),
             latest_config: Arc::clone(&latest_config),
         })
@@ -206,6 +227,7 @@ fn main() {
             let tray_image = tauri::image::Image::new_owned(pixels, 16, 16);
 
             let running = Arc::clone(&auto_running);
+            let generation = Arc::clone(&auto_generation);
             let config = Arc::clone(&latest_config);
             let gate = Arc::clone(&sync_gate);
 
@@ -239,6 +261,7 @@ fn main() {
                         }
                     }
                     "quit" => {
+                        generation.fetch_add(1, Ordering::SeqCst);
                         running.store(false, Ordering::SeqCst);
                         handle.exit(0);
                     }
@@ -289,4 +312,29 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Folder Sync failed");
+}
+
+#[cfg(test)]
+mod scheduler_tests {
+    use super::*;
+
+    #[test]
+    fn stopped_scheduler_generation_cannot_run_after_restart() {
+        let running = AtomicBool::new(false);
+        let generation = AtomicU64::new(0);
+
+        running.store(true, Ordering::SeqCst);
+        let old_worker = generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        assert!(auto_worker_active(&running, &generation, old_worker));
+
+        // Stop invalidates the old worker before a new start is permitted.
+        generation.fetch_add(1, Ordering::SeqCst);
+        running.store(false, Ordering::SeqCst);
+        assert!(!auto_worker_active(&running, &generation, old_worker));
+
+        running.store(true, Ordering::SeqCst);
+        let new_worker = generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        assert!(auto_worker_active(&running, &generation, new_worker));
+        assert!(!auto_worker_active(&running, &generation, old_worker));
+    }
 }
