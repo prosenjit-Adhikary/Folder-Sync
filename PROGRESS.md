@@ -2,24 +2,48 @@
 
 Updated: 2026-12-26
 
-## Current published release — v1.2.0
+## v1.3.0 integration and release
 
-- v1.2.0 is the current feature release and its Windows x64 installer is published on GitHub Releases.
-- The application version is aligned at 1.2.0 in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json.
-- Advanced features: Sync Preview/Dry Run, Delete Protection, Version Backup & Restore, configurable network retries with resumable transfers, conflict policies, wildcard exclusions, JSONL history/CSV reports, multiple profiles and bandwidth control.
-- The v1.2.0 installer was created by the successful exact-build Windows workflow. Follow-up active-sync safety guards were also built and tested successfully in Windows CI.
-- Existing v1.0.0–v1.1.4 tags and installers remain unchanged. There is no published v1.1.3 or v1.1.5 package.
+- Integration PR: https://github.com/prosenjit-Adhikary/Folder-Sync/pull/2
+- Integration branch: `feature/v1.3.0-mainline`
+- Integration commit before release automation/docs: `98030b3b2c1108266d13b9f8e268c924306b3c55`
+- Release automation/docs follow-up: exact branch head is recorded in the PR.
+- v1.3.0 release workflow publishes only after a successful Windows build for the exact main-branch release commit; it refuses to overwrite an existing v1.3.0 tag/release.
+- Application version is aligned at 1.3.0 in package.json, src-tauri/Cargo.toml and src-tauri/tauri.conf.json.
 
-## Verification and remaining limitations
+## v1.3.0 feature set
 
-- Rust unit tests cover preview non-destructiveness, deletion protection, exclusion patterns, conflict policies, and resumable-transfer checkpoint behavior.
-- The Windows build workflow runs the frontend build, Rust tests and NSIS installer packaging.
-- Real SMB outage/reconnect, forced process termination, and reboot recovery still require testing on a Windows PC with a real SMB server. Do not claim those physical tests passed based only on CI.
+- Picture Theme: PNG/JPG/JPEG/WebP upload, local storage, restore after restart and remove/reset.
+- Password-protected Windows uninstall using salted PBKDF2-HMAC-SHA256.
+- Manual uninstall password prompt integrated with the NSIS uninstall lifecycle; incorrect password or Cancel blocks manual removal.
+- In-place app update flow is exempt from uninstall password prompt.
+- Fixed window with maximize disabled.
+- Image hardening: 12 MiB cap, 10,000 px per side, 20 MP cap, format allow-list and full decode validation.
+- Restricted local Tauri asset protocol and restrictive CSP.
+- Retains v1.2.0 sync suite: preview, delete protection, backups/restore, resumable network retry, conflict policies, exclusions, JSONL history/CSV, profiles and bandwidth control.
 
-## Versioning policy
+## Automated verification
 
-- Feature additions: increment MINOR (v1.2.0 → v1.3.0).
-- Bug fixes and small corrections without a new feature set: increment PATCH (v1.2.0 → v1.2.1 → v1.2.2).
-- Major/breaking changes only: increment MAJOR (eventually v2.0.0).
-- Sort numeric components, so v1.10.0 follows v1.9.0.
-- Never use dependency versions (such as Tauri 2.x) as the Folder Sync application version.
+- Feature-head Run #93: PASS — 24 Rust tests, KDF interoperability, frontend build, NSIS package and artifact upload.
+- Mainline integration Run #94 for `98030b3b2c1108266d13b9f8e268c924306b3c55`: PASS — all build/test/package/upload steps.
+- Run #97 validates release automation and docs follow-up at its exact commit; see PR #2 for the latest state.
+- Exact main-branch build is required again after merge; the release workflow waits for that exact SHA and uses only its artifact.
+- No historical v1.2.0 tag or installer is changed.
+
+## Manual Windows acceptance — still outstanding
+
+CI does not equal interactive acceptance on the end user's PC. The following remain to be checked on Windows 10/11:
+- Upload a picture theme, restart the application, confirm it persists, then remove it.
+- Set, change and remove the uninstall password.
+- Correct password permits uninstall; wrong password and Cancel block it.
+- An ordinary application upgrade does not trigger the uninstall password dialog.
+- Confirm the app remains available in Windows Installed Apps and the uninstaller entry works.
+
+The uninstall password is a local-user confirmation barrier, not tamper-proof against a local administrator. Do not claim the interactive checks above passed until they have been observed on a real PC.
+
+## Release numbering
+
+- v1.2.0 is the published advanced-sync feature release.
+- v1.2.1 remains available for patch-only fixes on the v1.2 line; do not put the new v1.3.0 features under that patch version.
+- v1.3.0 is the next feature release; patches on that line use v1.3.1 onward.
+- Preserve all published historical tags/assets.
