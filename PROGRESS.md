@@ -70,7 +70,7 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Native window auto-sizes once at startup to the current monitor work area, excluding taskbar/dock and accounting for DPI; it remains non-resizable and page-level scrolling is disabled.
 - During manual, scheduled and tray-triggered sync runs, the status light pulses; the automatic scheduler's idle wait is shown with a steady light.
 - Picture Theme enables translucent glass foreground panels while retaining readable controls; the default dark theme remains unchanged.
-- NSIS post-install explicitly reasserts the standard current-user Programs and Features / Installed Apps uninstall registry entry (`SHCTX`); no machine-wide HKLM entry or silent-uninstall bypass is added.
+- NSIS post-install reasserts Tauri's exact `${UNINSTKEY}` in the current-user hive and removes stale `SystemComponent` / `NoRemove` flags so Programs and Features can show the app and its Remove action; no machine-wide HKLM entry or silent-uninstall bypass is added.
 - The password verifier launches through NSIS `nsExec`, suppressing the PowerShell console window while retaining the visible password dialog and fail-closed result check.
 - Password controls use separate Enable, Change and Remove flows, protection-state feedback, temporary show/hide and inline validation; the existing PBKDF2 backend is unchanged.
 - Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
@@ -78,3 +78,5 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Exact-head Windows CI Run #51936305140 for commit `6e319d5132e170d6353ff820a78e0692040453c3` — SUCCESS (frontend, Rust tests, KDF, uninstall registry/verifier checks, NSIS installer and artifact upload).
 
 - Photo Theme rendering follow-up: selected image is moved to a dedicated viewport backdrop and the foreground panels/controls use stronger translucent glass surfaces; real-PC visual confirmation remains outstanding.
+- Control Panel uninstall follow-up: clear stale `SystemComponent` and `NoRemove` flags, use Tauri's `${UNINSTKEY}` directly, and statically verify that the interactive `UninstallString` remains registered. Exact-head Windows CI and real-PC Programs and Features validation are pending.
+
