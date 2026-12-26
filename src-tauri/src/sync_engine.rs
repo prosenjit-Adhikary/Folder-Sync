@@ -49,7 +49,12 @@ pub struct SyncSummary{
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct BackupEntry{pub id:String,pub original_path:String,pub created_at:String,pub size:u64}
 #[derive(Debug,Serialize,Deserialize)]
-struct StoredBackup{entry:BackupEntry,backup_file:String}
+struct StoredBackup{
+    entry:BackupEntry,
+    backup_file:String,
+    #[serde(default)]
+    sha256:String,
+}
 
 pub fn log_path()->PathBuf{
     let mut p=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -109,6 +114,23 @@ pub fn delete_profile(name:&str)->Result<(),String>{
     if result.is_err(){let _=remove_if_exists(&temporary);}
     result.map_err(|e|e.to_string())
 }
+fn validate_backup_file(stored:&StoredBackup,path:&Path,verify_hash:bool)->io::Result<()>{
+    let metadata=fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink()||!metadata.is_file(){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"Backup is not a regular file"));
+    }
+    if metadata.len()!=stored.entry.size{
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Backup size does not match its manifest"));
+    }
+    if verify_hash&&!stored.sha256.is_empty(){
+        let actual=hex::encode(hash_file(path)?);
+        if actual!=stored.sha256{
+            return Err(io::Error::new(io::ErrorKind::InvalidData,"Backup SHA-256 verification failed"));
+        }
+    }
+    Ok(())
+}
+
 pub fn list_backups()->Result<Vec<BackupEntry>,String>{
     let root=backups_path();let mut entries=Vec::new();
     let dir=match fs::read_dir(&root){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(entries),Err(e)=>return Err(e.to_string())};
@@ -116,7 +138,15 @@ pub fn list_backups()->Result<Vec<BackupEntry>,String>{
         let item=item.map_err(|e|e.to_string())?;let path=item.path();
         if path.extension().and_then(|v|v.to_str())!=Some("json"){continue;}
         let bytes=fs::read(path).map_err(|e|e.to_string())?;
-        if let Ok(stored)=serde_json::from_slice::<StoredBackup>(&bytes){if root.join(&stored.backup_file).is_file(){entries.push(stored.entry);}}
+        if let Ok(stored)=serde_json::from_slice::<StoredBackup>(&bytes){
+            if stored.entry.id.is_empty()
+                ||stored.entry.id.len()>80
+                ||!stored.entry.id.chars().all(|c|c.is_ascii_alphanumeric()||c=='-')
+                ||stored.backup_file!=format!("{}.bak",stored.entry.id)
+            {continue;}
+            let backup_path=root.join(&stored.backup_file);
+            if validate_backup_file(&stored,&backup_path,false).is_ok(){entries.push(stored.entry);}
+        }
     }
     entries.sort_by(|a,b|b.created_at.cmp(&a.created_at));Ok(entries)
 }
@@ -125,7 +155,8 @@ pub fn restore_backup(id:&str)->Result<String,String>{
     let root=backups_path();let bytes=fs::read(root.join(format!("{id}.json"))).map_err(|e|e.to_string())?;
     let stored:StoredBackup=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
     if stored.entry.id!=id||stored.backup_file!=format!("{id}.bak"){return Err("Backup metadata failed validation.".into());}
-    let backup=root.join(&stored.backup_file);if !backup.is_file(){return Err("Backup data is missing.".into());}
+    let backup=root.join(&stored.backup_file);
+    validate_backup_file(&stored,&backup,true).map_err(|e|format!("Backup integrity check failed: {e}"))?;
     let destination=PathBuf::from(&stored.entry.original_path);
     let parent=destination.parent().ok_or("Original destination has no parent")?;
     fs::create_dir_all(parent).map_err(|e|e.to_string())?;
@@ -140,6 +171,15 @@ pub fn restore_backup(id:&str)->Result<String,String>{
     })();
     if result.is_err(){let _=remove_if_exists(&temporary);}result
 }
+fn csv_field(value:Option<&serde_json::Value>)->String{
+    let text=match value{
+        Some(serde_json::Value::String(value))=>value.clone(),
+        Some(serde_json::Value::Null)|None=>String::new(),
+        Some(value)=>value.to_string(),
+    };
+    format!("\"{}\"",text.replace('"',"\"\""))
+}
+
 pub fn export_sync_history()->Result<String,String>{
     let content=fs::read_to_string(history_path()).map_err(|e|e.to_string())?;
     let target=app_data_path().join("sync-history.csv");
@@ -147,11 +187,7 @@ pub fn export_sync_history()->Result<String,String>{
     for line in content.lines(){
         let Ok(v)=serde_json::from_str::<serde_json::Value>(line) else{continue;};
         let fields=["timestamp","profile","mode","copied","skipped","errors","planned","conflicts","protected"];
-        let row=fields.iter().map(|key|{
-            let value=v.get(*key).map(|x|x.to_string()).unwrap_or_default();
-            let clean=value.trim_matches('"').replace('"',"''");
-            format!("\"{}\"",clean)
-        }).collect::<Vec<_>>().join(",");
+        let row=fields.iter().map(|key|csv_field(v.get(*key))).collect::<Vec<_>>().join(",");
         output.push_str(&row);output.push('\n');
     }
     fs::create_dir_all(app_data_path()).map_err(|e|e.to_string())?;
@@ -167,13 +203,18 @@ pub fn load_config()->Result<Option<SyncConfig>,String>{
 pub fn save_config(c:&SyncConfig)->Result<(),String>{
     let p=config_path();let parent=p.parent().ok_or("Invalid settings path")?;
     fs::create_dir_all(parent).map_err(|e|e.to_string())?;
-    let tmp=parent.join(format!("config-{}.tmp",std::process::id()));
+    let id=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let tmp=parent.join(format!("config-{}-{id}.tmp",std::process::id()));
     let data=serde_json::to_vec_pretty(c).map_err(|e|e.to_string())?;
-    fs::write(&tmp,data).map_err(|e|e.to_string())?;
-    match fs::rename(&tmp,&p){
-        Ok(())=>Ok(()),
-        Err(e)=>{let _=fs::remove_file(&p);fs::rename(&tmp,&p).map_err(|_|e.to_string())}
-    }
+    let result=(||{
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        output.write_all(&data)?;
+        output.sync_all()?;
+        drop(output);
+        replace_file_safely(&tmp,&p)
+    })();
+    if result.is_err(){let _=remove_if_exists(&tmp);}
+    result.map_err(|e|e.to_string())
 }
 fn backup_existing_file(destination:&Path)->io::Result<()>{
     let metadata=match fs::symlink_metadata(destination){
@@ -185,10 +226,39 @@ fn backup_existing_file(destination:&Path)->io::Result<()>{
     let id=format!("{}-{counter}",Local::now().format("%Y%m%d%H%M%S%3f"));
     let backup_file=format!("{id}.bak");let backup_path=root.join(&backup_file);
     let mut input=File::open(destination)?;
+    let opened_metadata=input.metadata()?;
+    if !opened_metadata.is_file()||opened_metadata.len()!=metadata.len(){
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Destination changed before backup could start"));
+    }
     let mut output=OpenOptions::new().write(true).create_new(true).open(&backup_path)?;
-    io::copy(&mut input,&mut output)?;output.sync_all()?;drop(output);
+    let copied_hash=(||{
+        let mut hasher=Sha256::new();
+        let mut copied=0u64;
+        let mut buffer=[0u8;65536];
+        loop{
+            let count=input.read(&mut buffer)?;
+            if count==0{break;}
+            output.write_all(&buffer[..count])?;
+            hasher.update(&buffer[..count]);
+            copied=copied.saturating_add(count as u64);
+        }
+        output.sync_all()?;
+        let after=input.metadata()?;
+        if copied!=metadata.len()
+            ||after.len()!=metadata.len()
+            ||modified_ns(&after)!=modified_ns(&metadata)
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData,"Destination changed while its backup was being created"));
+        }
+        Ok(hex::encode(hasher.finalize()))
+    })();
+    drop(output);
+    let sha256=match copied_hash{
+        Ok(value)=>value,
+        Err(error)=>{let _=remove_if_exists(&backup_path);return Err(error);}
+    };
     let entry=BackupEntry{id:id.clone(),original_path:destination.to_string_lossy().to_string(),created_at:Local::now().to_rfc3339(),size:metadata.len()};
-    let stored=StoredBackup{entry,backup_file};
+    let stored=StoredBackup{entry,backup_file,sha256};
     let record_tmp=root.join(format!(".{id}.json.tmp"));
     let result=(||{fs::write(&record_tmp,serde_json::to_vec(&stored).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;fs::rename(&record_tmp,root.join(format!("{id}.json")))?;Ok(())})();
     if result.is_err(){let _=remove_if_exists(&backup_path);let _=remove_if_exists(&record_tmp);}result
@@ -1019,6 +1089,30 @@ mod tests{
     impl Temp{fn new()->Self{let p=std::env::temp_dir().join(format!("foldersync-test-{}-{}",std::process::id(),ID.fetch_add(1,Ordering::Relaxed)));fs::create_dir_all(&p).unwrap();Self(p)}}
     impl Drop for Temp{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     fn cfg(a:&Path,b:&Path)->SyncConfig{SyncConfig{mode:SyncMode::OneWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60,profile_name:"Default".into(),conflict_policy:ConflictPolicy::Manual,exclusions:Vec::new(),network_retries:6,retry_delay_secs:5,max_bandwidth_kbps:0,delete_protection:true,version_backup:true}}
+    #[test]fn csv_fields_escape_quotes_commas_and_newlines(){
+        let value=serde_json::Value::String("office, \"north\"\nfolder".into());
+        assert_eq!(csv_field(Some(&value)),"\"office, \"\"north\"\"\nfolder\"");
+        assert_eq!(csv_field(None),"\"\"");
+    }
+
+    #[test]fn backup_validation_detects_corruption_and_accepts_legacy_manifest(){
+        let t=Temp::new();
+        let backup=t.0.join("sample.bak");
+        fs::write(&backup,b"valid bytes").unwrap();
+        let stored=StoredBackup{
+            entry:BackupEntry{id:"sample".into(),original_path:"unused".into(),created_at:"now".into(),size:11},
+            backup_file:"sample.bak".into(),
+            sha256:hex::encode(hash_file(&backup).unwrap()),
+        };
+        assert!(validate_backup_file(&stored,&backup,true).is_ok());
+        fs::write(&backup,b"evil  bytes").unwrap();
+        assert!(validate_backup_file(&stored,&backup,true).is_err());
+        let legacy=StoredBackup{sha256:String::new(),..stored};
+        assert!(validate_backup_file(&legacy,&backup,false).is_ok());
+        fs::write(&backup,b"short").unwrap();
+        assert!(validate_backup_file(&legacy,&backup,false).is_err());
+    }
+
     #[test]fn copies_updates_and_preserves_destination_only_files(){
         let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
         fs::write(a.join("file.txt"),b"old").unwrap();fs::write(b.join("keep.txt"),b"keep").unwrap();

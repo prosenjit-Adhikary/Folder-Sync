@@ -93,8 +93,11 @@ fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), Str
 }
 
 #[tauri::command]
-fn load_config() -> Result<Option<SyncConfig>, String> {
-    read_config()
+fn load_config(state: State<'_, AppState>) -> Result<Option<SyncConfig>, String> {
+    let config = read_config()?;
+    let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
+    *latest = config.clone();
+    Ok(config)
 }
 
 
