@@ -1,18 +1,63 @@
 !macro NSIS_HOOK_PREINSTALL
-  ; Migrate an older current-user install before registering the machine-wide
-  ; copy. /UPDATE preserves the user config, themes and password record.
+  ; Migrate the previous current-user installation without executing a
+  ; per-user binary with the elevated installer token.
   ReadRegStr $R0 HKCU "${UNINSTKEY}" "UninstallString"
-  StrCmp $R0 "" fs_user_install_migration_done
-  ClearErrors
-  ExecWait '$R0 /S /UPDATE' $R1
-  IfErrors fs_user_install_migration_failed
-  StrCmp $R1 "0" fs_user_install_migration_done fs_user_install_migration_failed
+  StrCmp $R0 "" fs_user_migration_done
 
-fs_user_install_migration_failed:
-  MessageBox MB_ICONSTOP|MB_OK "The previous per-user Folder Sync installation could not be migrated. Close Folder Sync and run this installer again. The old installation has been left in place."
+  ReadRegStr $R2 HKCU "${UNINSTKEY}" "DisplayName"
+  StrCmp $R2 "${PRODUCTNAME}" 0 fs_user_migration_invalid
+
+  ; Only auto-migrate the known default per-user install directory. A custom
+  ; install location must be uninstalled manually by the user first.
+  ReadRegStr $R1 HKCU "${UNINSTKEY}" "InstallLocation"
+  StrCpy $R1 $R1 -1 1
+  StrCmp $R1 "$LOCALAPPDATA\${PRODUCTNAME}" 0 fs_user_migration_custom_path
+  IfFileExists "$R1\uninstall.exe" 0 fs_user_migration_invalid
+
+  ; Do not remove the old executable while it is still running.
+  nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
+  Pop $R5
+  StrCmp $R5 "1" fs_user_migration_not_running fs_user_migration_app_running
+fs_user_migration_not_running:
+  ; Run the old uninstaller as the unelevated desktop user. /UPDATE preserves
+  ; user data and skips the password prompt without granting it admin rights.
+  nsis_tauri_utils::RunAsUser "$R1\uninstall.exe" "/S /UPDATE"
+  Pop $R2
+  StrCmp $R2 "0" 0 fs_user_migration_launch_failed
+
+  ; RunAsUser is asynchronous. Wait until the previous HKCU uninstall key is
+  ; removed before continuing with the new machine-wide installation.
+  StrCpy $R3 0
+fs_user_migration_wait:
+  ReadRegStr $R4 HKCU "${UNINSTKEY}" "DisplayName"
+  StrCmp $R4 "" fs_user_migration_done
+  IntOp $R3 $R3 + 1
+  IntCmp $R3 1200 fs_user_migration_timeout fs_user_migration_poll fs_user_migration_timeout
+fs_user_migration_poll:
+  Sleep 200
+  Goto fs_user_migration_wait
+
+fs_user_migration_app_running:
+  MessageBox MB_ICONSTOP|MB_OK "Close Folder Sync before installing the machine-wide version, then run this installer again. The existing installation has been left untouched."
   Abort
 
-fs_user_install_migration_done:
+fs_user_migration_custom_path:
+  MessageBox MB_ICONSTOP|MB_OK "A previous per-user Folder Sync installation uses a custom location. Uninstall that copy from its own uninstall.exe first, then run this installer again. Your user data and uninstall password are kept separately."
+  Abort
+
+fs_user_migration_launch_failed:
+  MessageBox MB_ICONSTOP|MB_OK "The previous per-user Folder Sync copy could not be started safely as the signed-in user. Close Folder Sync and uninstall the old copy manually, then run this installer again. The old installation has been left in place."
+  Abort
+
+fs_user_migration_timeout:
+  MessageBox MB_ICONSTOP|MB_OK "The previous per-user Folder Sync uninstall did not finish. The old installation has been left in place. Close Folder Sync, uninstall it manually, then run this installer again."
+  Abort
+
+fs_user_migration_invalid:
+  MessageBox MB_ICONSTOP|MB_OK "An invalid previous Folder Sync uninstall registration was found. No old program was executed. Remove the old per-user installation manually, then run this installer again."
+  Abort
+
+fs_user_migration_done:
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL

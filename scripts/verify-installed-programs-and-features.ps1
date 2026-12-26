@@ -41,6 +41,9 @@ if (-not $oldEntry -or $oldEntry.DisplayName -ne 'Folder Sync' -or $oldEntry.Dis
     throw 'The legacy v1.3.0 per-user uninstall entry was not created as expected.'
 }
 $oldUninstaller = Get-UninstallerPath $oldEntry.UninstallString
+$oldInstallLocation = ([string]$oldEntry.InstallLocation).Trim('"')
+$expectedPerUserLocation = Join-Path $env:LOCALAPPDATA 'Folder Sync'
+if ($oldInstallLocation -ne $expectedPerUserLocation) { throw "Unexpected legacy install location: $oldInstallLocation" }
 if (-not (Test-Path -LiteralPath $oldUninstaller -PathType Leaf)) { throw "Legacy uninstaller missing: $oldUninstaller" }
 
 # A sentinel stands in for settings/password state that must survive the
@@ -61,7 +64,7 @@ if ($install.ExitCode -ne 0) { throw "Machine-wide NSIS install failed with exit
 $migratedUserEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::CurrentUser)
 if ($migratedUserEntry) { throw 'The previous HKCU per-user uninstall registration remained after migration.' }
 if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'User data sentinel was lost during migration.' }
-Write-Output 'PASS: previous current-user installation was removed in update mode and user data was preserved.'
+Write-Output 'PASS: previous current-user installation was removed through an unelevated /UPDATE launch and user data was preserved.'
 
 $machineEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::LocalMachine)
 if (-not $machineEntry) { throw "Folder Sync was not registered under HKLM\$subKey after installation." }

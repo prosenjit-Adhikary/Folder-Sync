@@ -11,7 +11,11 @@ if ($config.bundle.windows.nsis.installMode -ne 'perMachine') {
 $required = @(
     '!macro NSIS_HOOK_PREINSTALL',
     'ReadRegStr $R0 HKCU "${UNINSTKEY}" "UninstallString"',
-    "ExecWait '$R0 /S /UPDATE' $R1",
+    'ReadRegStr $R1 HKCU "${UNINSTKEY}" "InstallLocation"',
+    'StrCmp $R1 "$LOCALAPPDATA\${PRODUCTNAME}" 0 fs_user_migration_custom_path',
+    'nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"',
+    'nsis_tauri_utils::RunAsUser "$R1\uninstall.exe" "/S /UPDATE"',
+    'ReadRegStr $R4 HKCU "${UNINSTKEY}" "DisplayName"',
     '!macro NSIS_HOOK_POSTINSTALL',
     'DeleteRegValue SHCTX "${UNINSTKEY}" "SystemComponent"',
     'DeleteRegValue SHCTX "${UNINSTKEY}" "NoRemove"',
@@ -23,6 +27,9 @@ $required = @(
 )
 foreach ($item in $required) {
     if (-not $hook.Contains($item)) { throw "NSIS installer verification failed. Missing: $item" }
+}
+if ($hook -match '(?im)^\s*ExecWait\s+.*uninstall\.exe') {
+    throw 'Do not execute the previous per-user uninstaller with the elevated installer token.'
 }
 if ($hook -match '(?im)^\s*WriteRegDWORD\s+.*"NoRemove"\s+1') {
     throw 'NoRemove=1 would disable the Control Panel uninstall action.'
@@ -36,4 +43,4 @@ if ($hook -match '(?im)^\s*ExecWait\s+.*powershell') {
 if ($hook -match '(?im)^\s*WriteReg(?:Str|DWORD)\s+.*"QuietUninstallString"') {
     throw 'Do not register a silent uninstaller that can bypass the interactive password gate.'
 }
-Write-Output 'PASS: per-machine install, previous per-user migration, HKLM visibility and interactive uninstall protection are configured.'
+Write-Output 'PASS: machine-wide Programs and Features registration, safe unelevated legacy migration, hidden verifier and interactive password protection are configured.'

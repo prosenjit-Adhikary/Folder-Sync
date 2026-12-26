@@ -71,7 +71,7 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Native window auto-sizes once at startup to the current monitor work area, excluding taskbar/dock and accounting for DPI; it remains non-resizable and page-level scrolling is disabled.
 - During manual, scheduled and tray-triggered sync runs, the status light pulses; the automatic scheduler's idle wait is shown with a steady light.
 - Picture Theme enables translucent glass foreground panels while retaining readable controls; the default dark theme remains unchanged.
-- v1.3.1 installer uses Tauri `perMachine` mode so Programs and Features metadata is registered under HKLM; setup requests Administrator/UAC permission. It migrates an existing current-user installation with Tauri's `/UPDATE` path (preserving app data/password) before placing the app in Program Files.
+- v1.3.1 installer uses Tauri `perMachine` mode so Programs and Features metadata is registered under HKLM; setup requests Administrator/UAC permission. It migrates the known default current-user installation by launching its `/UPDATE` uninstaller as the unelevated signed-in user (not as admin), preserving user data/password before placing the app in Program Files. Custom per-user install locations are left untouched and require manual uninstall.
 - The password verifier launches through NSIS `nsExec`, suppressing the PowerShell console window while retaining the visible password dialog and fail-closed result check.
 - Password controls use separate Enable, Change and Remove flows, protection-state feedback, temporary show/hide and inline validation; the existing PBKDF2 backend is unchanged.
 - Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
