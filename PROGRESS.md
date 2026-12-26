@@ -58,3 +58,15 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - v1.2.1 remains available for patch-only fixes on the v1.2 line; do not put the new v1.3.0 features under that patch version.
 - v1.3.0 is the current feature release; patches on that line use v1.3.1 onward.
 - Preserve all published historical tags/assets.
+
+
+## v1.3.1 compact UI patch — in progress
+
+- Candidate branch: `fix/compact-window-ui-v1.3.1`.
+- Compact fixed window target: 820×430 logical pixels.
+- Sync, Advanced and Activity are separate views; advanced options use Profiles, Transfer, Backups, Appearance and Uninstall tabs.
+- Source/Destination controls and Sync actions are moved upward; Save Settings sits beside Stop.
+- Explanatory help is hidden behind click-to-open information buttons.
+- Previous dynamic native window expansion is removed; page-level scrolling is disabled.
+- Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
+- Windows CI and manual visual acceptance are pending.

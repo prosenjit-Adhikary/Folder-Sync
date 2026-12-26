@@ -15,6 +15,59 @@ document.addEventListener("contextmenu", event => {
 });
 
 const $ = id => document.getElementById(id);
+
+function activateView(name) {
+  document.querySelectorAll("[data-view-button]").forEach(button => {
+    const active = button.dataset.viewButton === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-view-panel]").forEach(panel => {
+    const active = panel.dataset.viewPanel === name;
+    panel.classList.toggle("active", active);
+    panel.hidden = !active;
+  });
+  closeInfoPopovers();
+}
+function activateAdvancedTab(name) {
+  document.querySelectorAll("[data-advanced-tab]").forEach(button => {
+    const active = button.dataset.advancedTab === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-advanced-panel]").forEach(panel => {
+    const active = panel.dataset.advancedPanel === name;
+    panel.classList.toggle("active", active);
+    panel.hidden = !active;
+  });
+  closeInfoPopovers();
+}
+function closeInfoPopovers() {
+  document.querySelectorAll("[data-info-toggle]").forEach(button => {
+    button.setAttribute("aria-expanded", "false");
+    const popover = button.parentElement.querySelector(".info-popover");
+    if (popover) popover.hidden = true;
+  });
+}
+document.querySelectorAll("[data-view-button]").forEach(button =>
+  button.addEventListener("click", () => activateView(button.dataset.viewButton)));
+document.querySelectorAll("[data-advanced-tab]").forEach(button =>
+  button.addEventListener("click", () => activateAdvancedTab(button.dataset.advancedTab)));
+document.addEventListener("click", event => {
+  const toggle = event.target.closest("[data-info-toggle]");
+  if (toggle) {
+    const popover = toggle.parentElement.querySelector(".info-popover");
+    const shouldOpen = toggle.getAttribute("aria-expanded") !== "true";
+    closeInfoPopovers();
+    if (popover && shouldOpen) {
+      popover.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+    }
+  } else if (!event.target.closest(".info-wrap")) closeInfoPopovers();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeInfoPopovers();
+});
 let autoRunning = false;
 let syncing = false;
 
@@ -32,8 +85,7 @@ function log(lines) {
     element.textContent = String(line);
     $("logs").append(element);
   }
-  while ($("logs").children.length > 1200) $("logs").firstChild.remove();
-  $("logs").scrollTop = $("logs").scrollHeight;
+  while ($("logs").children.length > 8) $("logs").firstChild.remove();
 }
 function config() {
   return {
@@ -104,12 +156,6 @@ async function browse(id) {
     const selected = await open({ directory: true, multiple: false, title: "Select folder" });
     if (typeof selected === "string") $(id).value = selected;
   } catch (error) { status("Folder picker failed", "warning"); log(["ERROR: " + error]); }
-}
-async function resizePanels() {
-  await invoke("set_window_panels", {
-    activityExpanded: !$("activityContent").hidden,
-    advancedExpanded: $("advancedSettings").open
-  });
 }
 async function loadProfiles(selected) {
   const names = await invoke("list_profiles");
@@ -186,21 +232,6 @@ $("startup").onchange = async event => {
   }
 };
 
-$("toggleActivity").onclick = async () => {
-  const content = $("activityContent");
-  const expanded = content.hidden;
-  content.hidden = !expanded;
-  $("toggleActivity").textContent = expanded ? "Hide Activity" : "Show Activity";
-  $("toggleActivity").setAttribute("aria-expanded", String(expanded));
-  try { await resizePanels(); }
-  catch (error) {
-    content.hidden = expanded;
-    $("toggleActivity").textContent = expanded ? "Show Activity" : "Hide Activity";
-    $("toggleActivity").setAttribute("aria-expanded", String(!expanded));
-    log(["Could not resize window: " + error]);
-  }
-};
-$("advancedSettings").addEventListener("toggle", () => resizePanels().catch(error => log(["Could not resize window: " + error])));
 
 $("saveProfile").onclick = async () => {
   const name = $("profileName").value.trim();
@@ -341,7 +372,6 @@ $("removeUninstallPassword").onclick = async () => {
 
 async function init() {
   try {
-    await resizePanels();
     const saved = await invoke("load_config");
     if (saved) applyConfig(saved);
     else applyConfig({ source: "", destination: "", mode: "one_way" });

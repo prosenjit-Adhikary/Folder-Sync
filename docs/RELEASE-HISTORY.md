@@ -76,7 +76,7 @@ Includes the core v1.0.x–v1.1.x functionality plus:
 This is a full Windows x64 installer, not an incremental patch. Unit tests cover implemented preview, safety, exclusion, conflict and resumable-transfer logic. Real SMB outage/reconnect, forced-process-termination and reboot recovery remain environment-dependent and must be tested on a Windows PC with an SMB server.
 
 
-## v1.3.0 — Picture Themes & Uninstall Protection (current)
+## v1.3.0 — Picture Themes & Uninstall Protection
 
 **[Download Folder.Sync_1.3.0_x64-setup.exe](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release page and full notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
 
@@ -90,6 +90,10 @@ Includes the complete v1.2.0 advanced synchronization suite plus:
 6. **Image and asset hardening** — 12 MiB input limit, 10,000 px maximum side, 20-megapixel maximum, full decode validation and a scoped local asset protocol.
 
 The exact-head Windows CI passed frontend build, 24 Rust tests, PowerShell/Rust KDF compatibility, NSIS installer build and artifact upload. Interactive picture rendering and uninstaller acceptance on the end user's Windows PC remain environment-dependent and are not claimed as verified by CI.
+
+## v1.3.1 — Compact interface patch (candidate; not published)
+
+This patch candidate reorganizes the fixed-size window into Sync, Advanced and Activity views. Advanced options use focused tabs with click-to-open information buttons. The Sync screen places source and destination controls at the top and keeps Save Settings beside Stop. The previous automatic window-height expansion is removed. The published v1.3.0 installer remains unchanged; no v1.3.1 download is available until CI passes and the patch is released.
 
 ## Versioning policy
 
