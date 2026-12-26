@@ -21,8 +21,24 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - name: Check whether v1.2.0 is already published
+        id: existing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          if gh release view v1.2.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
+            target=$(gh api "repos/$REPOSITORY/git/ref/tags/v1.2.0" --jq '.object.sha')
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "Folder Sync v1.2.0 is already published at tag object $target. Leaving the published release and asset unchanged."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Wait for exact Windows build
         id: build
+        if: steps.existing.outputs.already_published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -44,7 +60,9 @@ jobs:
           done
           echo "Timed out waiting for Windows build."
           exit 1
+
       - name: Download installer artifact
+        if: steps.existing.outputs.already_published != 'true'
         uses: actions/download-artifact@v4
         with:
           name: Folder-Sync-Windows-Installer
@@ -52,7 +70,9 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
           run-id: ${{ steps.build.outputs.run_id }}
+
       - name: Publish verified installer
+        if: steps.existing.outputs.already_published != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -63,7 +83,7 @@ jobs:
           files=(release-assets/*.exe)
           (( ${#files[@]} == 1 )) || { echo "Expected exactly one installer."; exit 1; }
           if gh release view v1.2.0 --repo "$REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v1.2.0 already exists; refusing overwrite."
+            echo "Release v1.2.0 was created concurrently; refusing to overwrite it."
             exit 1
           fi
           gh release create v1.2.0 "${files[0]}" --repo "$REPOSITORY" --target "$TARGET_SHA" --title "Folder Sync v1.2.0" --notes "Windows x64 installer. Adds Sync Preview, delete protection, version backup and restore, configurable network retry/resume, advanced two-way conflict policies, exclusion rules, sync history with CSV export, multiple profiles, and bandwidth control. Preserves 8 MiB resumable SHA-256-verified transfer checkpoints. Real SMB outage testing remains environment-dependent."
