@@ -69,13 +69,11 @@ fn read_valid_background(path: &Path) -> Result<(ImageFormat, Vec<u8>), String> 
     if background_name(format).is_none() {
         return Err("Only PNG, JPG/JPEG and WebP pictures are supported. SVG files are not accepted.".into());
     }
-    // Decode the image rather than trusting only its file extension or header.
-    // Raster-only formats avoid SVG/script payloads; a pixel cap limits memory use.
-    let decoded = reader
-        .decode()
-        .map_err(|error| format!("The picture data is invalid: {error}"))?;
-    let width = decoded.width();
-    let height = decoded.height();
+    // Inspect dimensions before decoding so a compressed image cannot allocate
+    // unbounded memory. Raster-only formats avoid SVG/script payloads.
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| format!("The picture header is invalid: {error}"))?;
     let pixels = u64::from(width).saturating_mul(u64::from(height));
     if width == 0
         || height == 0
@@ -85,6 +83,12 @@ fn read_valid_background(path: &Path) -> Result<(ImageFormat, Vec<u8>), String> 
     {
         return Err("The picture dimensions are too large (maximum 10,000 px per side and 20 megapixels).".into());
     }
+    let verification_reader = ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("Unsupported or invalid picture: {error}"))?;
+    let decoded = verification_reader
+        .decode()
+        .map_err(|error| format!("The picture data is invalid: {error}"))?;
     drop(decoded);
     Ok((format, bytes))
 }
