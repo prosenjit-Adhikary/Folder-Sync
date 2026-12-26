@@ -51,6 +51,28 @@ pub fn replace_file_safely(temp:&Path,dst:&Path)->io::Result<()>{
     #[cfg(not(windows))]{fs::rename(temp,dst)}
 }
 
+
+#[cfg(windows)]
+pub fn set_internal_file_hidden(path:&Path,hidden:bool)->io::Result<()>{
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesW,SetFileAttributesW,FILE_ATTRIBUTE_HIDDEN,FILE_ATTRIBUTE_NORMAL};
+    let wide:Vec<u16>=path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe{
+        let attributes=GetFileAttributesW(wide.as_ptr());
+        if attributes==u32::MAX{return Err(io::Error::last_os_error());}
+        let updated=if hidden{
+            attributes|FILE_ATTRIBUTE_HIDDEN
+        }else{
+            let remaining=attributes&!FILE_ATTRIBUTE_HIDDEN;
+            if remaining==0{FILE_ATTRIBUTE_NORMAL}else{remaining}
+        };
+        if SetFileAttributesW(wide.as_ptr(),updated)==0{Err(io::Error::last_os_error())}else{Ok(())}
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_internal_file_hidden(_path:&Path,_hidden:bool)->io::Result<()>{Ok(())}
+
 #[cfg(windows)]
 pub fn startup_enabled()->bool{
     use winreg::{enums::HKEY_CURRENT_USER,RegKey};

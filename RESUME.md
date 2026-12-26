@@ -5,38 +5,33 @@ Working branch: feature/windows-folder-sync
 Base branch: main
 
 ## Current work
+- Keep ongoing development on feature/windows-folder-sync. Do not merge to main until exact-head Windows build, tests, installer and Windows runtime checks are complete.
+- v1.1.3 fixed-size UI code is present on the feature branch, but its Windows build failed in Rust tests because the direct Windows-only winreg dependency was omitted from Cargo.toml. The job log showed E0432/E0433 from src/win_replace.rs; installer build was skipped.
+- v1.1.4 restores that dependency and adds resumable per-file transfer checkpoints. Inspect the latest branch head before every further write.
+- Default app window is fixed at 820 logical px width; 560 px collapsed height and 760 px Activity-expanded height. Native resizing and browser-style zoom are disabled.
 
-- One-way and two-way update modes have been committed to the feature branch.
-- Latest code commit at checkpoint: 109784a1f87c56f2f2dd7af8e0a3e367f08dd7d6.
-- Compact UI changes reduce the default window width to 820px and place sync interval, verify-content, startup and sync-mode controls in a side panel beside the source/destination fields.
-- Latest Windows CI run #22: https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/51057709194. Check its latest job state and logs before continuing; a new installer has not been verified yet.
+## Resumable transfer design
+- Transfers use 8 MiB chunks. The partial data file and checkpoint live beside the destination file so final installation stays on the same volume/share and uses the existing safe replacement helper.
+- A checkpoint stores schema version, source and destination path identity, source length, source modified time, durable byte offset and SHA-256 digest of the completed prefix.
+- A chunk is flushed and synced before the checkpoint offset is advanced. On restart, the saved prefix is re-hashed; the part is truncated to the checkpoint offset before appending. Bytes beyond the last durable checkpoint are discarded safely.
+- If the checkpoint is missing/corrupt, source fingerprint is stale, partial file is shorter than recorded offset, or prefix digest differs, the partial is discarded and that file starts from byte zero.
+- The full source and completed partial are SHA-256 compared before installation. The existing destination is not touched until verification succeeds.
+- If power/network fails after final replacement but before checkpoint cleanup, the next run recognizes the already-complete destination and removes the stale checkpoint instead of retransferring.
+- Internal partial/checkpoint/backup artifacts are excluded from both one-way and two-way file enumeration and are marked hidden on Windows.
+- The progress checkpoint is kept on the destination volume/share so the same Windows user/machine can resume a disconnected UNC transfer when the share returns. This does not provide a multi-machine shared scheduler/locking protocol.
+- The app retries a failed transfer three times with five-second delays, retaining only durable checkpoints between attempts.
 
-## Two-way behavior and invariants
+## Sync safety invariants
+- SyncMode::OneWay remains the default for older configs. Destination-only files are not deleted.
+- SyncMode::TwoWay uses the existing SHA-256 manifest keyed by canonical source/destination folder pair, under %LOCALAPPDATA%\FolderSync\state.
+- New files on one side are copied to the other. One-sided edits propagate; conflicting edits and one-sided deletions are reported, never silently overwritten or propagated.
+- Corrupt two-way history fails closed. Two-way history remains local to one Windows user/PC and one folder pair. Run only one independent two-way scheduler per pair from one PC.
+- Reject identical or nested source/destination folders. Skip source symlinks and reject destination symlinks. Keep replacement/rollback behavior; SMB backup-rename fallback is recoverable but not atomic on every server.
+- Serialize manual, tray and scheduled sync operations.
 
-- SyncMode::OneWay remains the default for older config files.
-- SyncMode::TwoWay uses a SHA-256 manifest keyed by the canonical source/destination folder pair. The manifest lives under %LOCALAPPDATA%\FolderSync\state.
-- A new file on only one side is copied to the other side.
-- If one side changes since the last baseline and the other side remains unchanged, the changed copy is sent to the unchanged side.
-- Different concurrent edits are reported as conflicts; never overwrite either conflicting copy.
-- A file missing on one side after a baseline exists is treated as a possible deletion conflict. Do not propagate deletions.
-- If history is corrupt, fail closed. If history is absent and two existing same-path files differ, report conflict instead of guessing which is authoritative.
-- Two-way history is local to one Windows user/PC and one folder pair. Only run a single Folder Sync instance for that pair from one PC.
-- Two-way mode always uses SHA-256 for change detection, regardless of the optional one-way verification checkbox.
-
-## Next steps
-
-1. Inspect Actions run #22 at the link above; check frontend build, Rust tests (now five), Windows installer build and artifact upload.
-2. Fix any compile/test failure using the complete Windows job log; commit the fix to feature/windows-folder-sync.
-3. Once green, retrieve the Actions artifact and verify its name, size and expiry. Do not reuse the older run #10 installer.
-4. Install on Windows 10/11 and test local folders and a real UNC share.
-5. Test both one-sided edits and two-sided conflicts; verify no files are deleted or silently overwritten.
-6. Verify tray lifecycle, Windows startup registration, offline-share retry and access-denied behavior.
-7. Keep main untouched; merge only through a reviewed PR after runtime verification.
-
-## Product safety invariants
-
-- Reject identical or nested source/destination folders.
-- Skip source symlinks and reject destination symlinks.
-- Use temporary files and the existing Windows replacement/rollback helper.
-- Serialize manual, tray and scheduled sync work.
-- Distinguish source commit, CI pass, installer artifact availability and real-machine runtime validation.
+## Verification required
+1. Check exact-head GitHub Actions Windows build, frontend build, Rust tests, NSIS packaging and artifact upload.
+2. Keep tests proving checkpoint resume, changed-source reset, prefix-hash rejection, incomplete-tail truncation, full-file hash verification, no premature replacement and internal artifact exclusion.
+3. Install on Windows 10/11 and test local folders plus a real UNC share. Disconnect/reconnect during a large file transfer, terminate the app after a checkpoint, reboot if practical, and confirm it resumes at the recorded byte offset.
+4. Test existing one-way and two-way behavior, conflicts, deletions, startup registration, tray lifecycle, access denied and offline-share retries.
+5. Do not mark runtime validation complete based only on GitHub CI. Keep main untouched until review and real Windows validation.

@@ -1,11 +1,13 @@
 # Folder Sync progress
 
-Updated: 2026-12-23
+Updated: 2026-12-26
 
-## v1.1.2 release candidate
-- Base: v1.1.1 source commit 14b2d7fcbca594d1d1209a3ebbc41d287794785c.
-- Generate the complete transparent Windows icon set from src-tauri/icon-source.svg during Windows CI using the Tauri icon generator. The resulting icon.ico is consumed by the executable resource and NSIS desktop shortcut.
-- Activity is collapsed by default. Native window height is 560 logical px when collapsed and 760 logical px when expanded; current width is preserved. Minimum height is 500 logical px.
-- Keep one-way and two-way conflict safeguards, startup and tray behavior unchanged.
-- Do not claim release complete until the exact commit's Windows CI, Rust tests and NSIS artifact publication succeed.
-- Real Windows desktop shortcut appearance, Windows icon cache refresh, and real SMB behavior still require machine-side smoke tests.
+## v1.1.4 — resumable transfer and Windows build recovery
+- Root cause of the failed v1.1.3 Windows build: the refactor of src-tauri/Cargo.toml omitted the direct Windows-only winreg dependency while src/win_replace.rs still uses winreg for HKCU Run startup integration. Re-add winreg as a direct Windows target dependency; the exact-head Windows workflow failed during cargo test with E0432/E0433 and skipped installer packaging.
+- Preserve the fixed-size native desktop window: 820 logical px wide, 560 px default height, Activity expands to 760 px; user resize and WebView zoom are disabled.
+- Replace restart-from-zero copies with resumable 8 MiB chunks. Each file transfer writes a hidden, destination-side partial file and an atomically replaced checkpoint. The checkpoint records source/destination identity, source size/mtime, completed byte offset and SHA-256 of the durable partial prefix.
+- Resume validates the checkpoint and re-hashes the saved prefix before seeking to the recorded byte offset. Uncheckpointed tail bytes are truncated; a stale/corrupt checkpoint or changed source safely restarts that file.
+- Each completed chunk is flushed and synced before its checkpoint advances. Final SHA-256 must match the source before the partial file is atomically installed; the prior destination remains intact until then.
+- Ignore Folder Sync reserved internal partial/checkpoint/backup artifacts during one-way and two-way scans. Internal partial and checkpoint files are marked hidden on Windows.
+- Add recovery tests for a checkpointed interrupted transfer, stale source fingerprint, truncation of uncheckpointed tail data, and reserved-artifact exclusion.
+- Do not claim release complete until the exact commit's Windows CI, Rust tests and NSIS artifact publication succeed. Real SMB disconnect/power-loss behavior still requires a Windows machine-side smoke test.

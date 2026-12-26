@@ -9,7 +9,7 @@ Windows desktop folder synchronization built with Rust + Tauri v2.
 - If the same file changed differently on both sides, or a previously synchronized file is missing on one side, the app reports a conflict and does not overwrite the remaining copy. Deletions are not propagated in either mode.
 - The two-way baseline is stored in the current Windows user's %LOCALAPPDATA%\FolderSync\state directory. It is specific to this PC/user and this folder pair. For a folder pair, run one Folder Sync instance from one PC; do not run independent two-way schedulers from multiple PCs against the same pair.
 
-Other features: manual and configurable automatic sync (10 seconds to 24 hours); local folders or SMB/UNC destinations (for example, \\ServerName\SharedFolder); temporary-file copies and safe replacement/rollback; retries; live and persistent logs; system tray; close-to-tray; optional Windows sign-in startup; saved settings; compact resizable window.
+Other features: manual and configurable automatic sync (10 seconds to 24 hours); local folders or SMB/UNC destinations (for example, \\\\ServerName\\SharedFolder); resumable 8 MiB chunk transfers with durable per-file checkpoints; SHA-256 prefix validation on resume and full-file verification before installation; safe replacement/rollback; bounded retries; live and persistent logs; system tray; close-to-tray; optional Windows sign-in startup; saved settings; fixed-size native desktop window.
 
 ## Build on Windows 10/11
 

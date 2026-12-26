@@ -1,12 +1,13 @@
 use chrono::Local;
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions},io::{self,Read,Write},path::{Component,Path,PathBuf},thread,time::Duration};
+use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions},io::{self,Read,Seek,SeekFrom,Write},path::{Component,Path,PathBuf},thread,time::{Duration,UNIX_EPOCH}};
 use walkdir::WalkDir;
-use crate::win_replace::replace_file_safely;
+use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 
 const RETRIES:u32=3;
 const RETRY_DELAY:Duration=Duration::from_secs(5);
+const RESUME_CHUNK_SIZE:usize=8*1024*1024;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
@@ -129,6 +130,17 @@ fn ensure_dir(root:&Path,relative:&Path)->io::Result<()>{
 #[derive(Debug,Default,Serialize,Deserialize)]
 struct SyncState{#[serde(default)] files:BTreeMap<String,String>}
 
+#[derive(Debug,Serialize,Deserialize)]
+struct TransferCheckpoint{
+    version:u32,
+    source_path:String,
+    destination_path:String,
+    source_size:u64,
+    source_modified_ns:Option<u128>,
+    completed_bytes:u64,
+    prefix_sha256:String,
+}
+
 fn state_path(src:&Path,dst:&Path)->PathBuf{
     let mut pair=[path_key(src),path_key(dst)];
     pair.sort();
@@ -141,6 +153,274 @@ fn state_path(src:&Path,dst:&Path)->PathBuf{
     path.push("state");
     path.push(format!("{}.json",hex::encode(digest.finalize())));
     path
+}
+
+
+fn is_internal_sync_artifact(path:&Path)->bool{
+    let name=path.file_name().and_then(|value|value.to_str()).unwrap_or("");
+    name.starts_with(".folder-sync-internal-")
+        ||name.starts_with(".folder-sync-backup-")
+        ||(name.starts_with(".folder-sync-")&&name.ends_with(".tmp"))
+}
+
+fn modified_ns(metadata:&fs::Metadata)->Option<u128>{
+    metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|value|value.as_nanos())
+}
+
+fn stable_path_identity(path:&Path)->io::Result<String>{
+    Ok(path_key(&absolute_lexical(path)?))
+}
+
+fn resume_paths(source:&Path,destination:&Path)->io::Result<(PathBuf,PathBuf,String,String)>{
+    let source_identity=stable_path_identity(source)?;
+    let destination_identity=stable_path_identity(destination)?;
+    let mut digest=Sha256::new();
+    digest.update(source_identity.as_bytes());
+    digest.update([0]);
+    digest.update(destination_identity.as_bytes());
+    let id=hex::encode(digest.finalize());
+    let parent=destination.parent().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Destination has no parent"))?;
+    Ok((
+        parent.join(format!(".folder-sync-internal-{id}.part")),
+        parent.join(format!(".folder-sync-internal-{id}.checkpoint")),
+        source_identity,
+        destination_identity,
+    ))
+}
+
+fn remove_if_exists(path:&Path)->io::Result<()>{
+    match fs::remove_file(path){
+        Ok(())=>Ok(()),
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>Ok(()),
+        Err(error)=>Err(error),
+    }
+}
+
+fn hash_prefix(path:&Path,length:u64)->io::Result<Sha256>{
+    let mut input=File::open(path)?;
+    let mut hasher=Sha256::new();
+    let mut remaining=length;
+    let mut buffer=[0u8;65536];
+    while remaining>0{
+        let wanted=remaining.min(buffer.len() as u64) as usize;
+        let count=input.read(&mut buffer[..wanted])?;
+        if count==0{return Err(io::Error::new(io::ErrorKind::UnexpectedEof,"Resume part is shorter than its checkpoint"));}
+        hasher.update(&buffer[..count]);
+        remaining-=count as u64;
+    }
+    Ok(hasher)
+}
+
+fn hash_hex(hasher:&Sha256)->String{
+    hex::encode(hasher.clone().finalize())
+}
+
+fn save_transfer_checkpoint(path:&Path,checkpoint:&TransferCheckpoint)->io::Result<()>{
+    let parent=path.parent().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Checkpoint has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let id=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let temporary=parent.join(format!(".folder-sync-internal-checkpoint-{}-{id}.tmp",std::process::id()));
+    let result=(||{
+        let bytes=serde_json::to_vec(checkpoint).map_err(|error|io::Error::new(io::ErrorKind::InvalidData,error))?;
+        let mut file=OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let _=set_internal_file_hidden(&temporary,true);
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        replace_file_safely(&temporary,path)?;
+        let _=set_internal_file_hidden(path,true);
+        Ok(())
+    })();
+    if result.is_err(){let _=remove_if_exists(&temporary);}
+    result
+}
+
+fn new_transfer_checkpoint(
+    source_path:String,
+    destination_path:String,
+    source_size:u64,
+    source_modified_ns:Option<u128>,
+    completed_bytes:u64,
+    prefix:&Sha256,
+)->TransferCheckpoint{
+    TransferCheckpoint{
+        version:1,
+        source_path,
+        destination_path,
+        source_size,
+        source_modified_ns,
+        completed_bytes,
+        prefix_sha256:hash_hex(prefix),
+    }
+}
+
+fn copy_retry(src:&Path,dst:&Path)->io::Result<()>{
+    let mut last=io::Error::new(io::ErrorKind::Other,"Transfer failed");
+    for attempt in 1..=RETRIES{
+        match copy_with_resume(src,dst){
+            Ok(())=>return Ok(()),
+            Err(error)=>last=io::Error::new(error.kind(),format!("attempt {attempt}/{RETRIES}: {error}")),
+        }
+        if attempt<RETRIES{thread::sleep(RETRY_DELAY);}
+    }
+    Err(last)
+}
+
+fn copy_with_resume(src:&Path,dst:&Path)->io::Result<()>{
+    let source_before=fs::metadata(src)?;
+    if !source_before.is_file(){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"Source is not a regular file"));
+    }
+    let source_size=source_before.len();
+    let source_modified=modified_ns(&source_before);
+    let (part,checkpoint_path,source_identity,destination_identity)=resume_paths(src,dst)?;
+
+    // A crash can happen after the completed part replaces the destination but
+    // before its checkpoint is removed. Recognize that completed state safely.
+    if part.exists()||checkpoint_path.exists(){
+        if let Ok(destination_metadata)=fs::symlink_metadata(dst){
+            if destination_metadata.is_file()
+                && !destination_metadata.file_type().is_symlink()
+                && destination_metadata.len()==source_size
+            {
+                if let (Ok(source_hash),Ok(destination_hash))=(hash_file(src),hash_file(dst)){
+                    if source_hash==destination_hash{
+                        remove_if_exists(&part)?;
+                        remove_if_exists(&checkpoint_path)?;
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut completed=0u64;
+    let mut prefix=Sha256::new();
+    let mut resumed=false;
+    let checkpoint_bytes=match fs::read(&checkpoint_path){
+        Ok(bytes)=>Some(bytes),
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>None,
+        Err(error)=>return Err(error),
+    };
+
+    if let Some(bytes)=checkpoint_bytes{
+        if let Ok(checkpoint)=serde_json::from_slice::<TransferCheckpoint>(&bytes){
+            let identity_matches=checkpoint.version==1
+                &&checkpoint.source_path==source_identity
+                &&checkpoint.destination_path==destination_identity
+                &&checkpoint.source_size==source_size
+                &&checkpoint.source_modified_ns==source_modified
+                &&checkpoint.completed_bytes<=source_size;
+            if identity_matches{
+                if let Ok(part_metadata)=fs::symlink_metadata(&part){
+                    if part_metadata.is_file()
+                        && !part_metadata.file_type().is_symlink()
+                        && part_metadata.len()>=checkpoint.completed_bytes
+                    {
+                        let recovered_prefix=hash_prefix(&part,checkpoint.completed_bytes)?;
+                        if hash_hex(&recovered_prefix)==checkpoint.prefix_sha256{
+                            completed=checkpoint.completed_bytes;
+                            prefix=recovered_prefix;
+                            resumed=true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !resumed{
+        // No trustworthy checkpoint: discard only our reserved partial-transfer
+        // artifacts. Never touch the currently installed destination file.
+        remove_if_exists(&part)?;
+        remove_if_exists(&checkpoint_path)?;
+        let mut file=OpenOptions::new().write(true).create_new(true).open(&part)?;
+        let _=set_internal_file_hidden(&part,true);
+        file.sync_all()?;
+        drop(file);
+        let initial=new_transfer_checkpoint(
+            source_identity.clone(),
+            destination_identity.clone(),
+            source_size,
+            source_modified,
+            0,
+            &prefix,
+        );
+        save_transfer_checkpoint(&checkpoint_path,&initial)?;
+    }else{
+        let _=set_internal_file_hidden(&part,true);
+    }
+
+    let mut input=File::open(src)?;
+    input.seek(SeekFrom::Start(completed))?;
+    let mut output=OpenOptions::new().write(true).read(true).open(&part)?;
+    output.set_len(completed)?;
+    output.seek(SeekFrom::Start(completed))?;
+
+    let mut buffer=vec![0u8;RESUME_CHUNK_SIZE];
+    while completed<source_size{
+        let chunk_length=(source_size-completed).min(RESUME_CHUNK_SIZE as u64) as usize;
+        let chunk=&mut buffer[..chunk_length];
+        input.read_exact(chunk).map_err(|error|io::Error::new(
+            error.kind(),
+            format!("transfer interrupted at {completed}/{source_size} bytes; last durable checkpoint retained: {error}"),
+        ))?;
+        output.write_all(chunk).map_err(|error|io::Error::new(
+            error.kind(),
+            format!("destination write interrupted at {completed}/{source_size} bytes; last durable checkpoint retained: {error}"),
+        ))?;
+        output.flush()?;
+        output.sync_data().map_err(|error|io::Error::new(
+            error.kind(),
+            format!("could not persist transfer chunk at {completed}/{source_size} bytes: {error}"),
+        ))?;
+
+        prefix.update(chunk);
+        completed+=chunk_length as u64;
+        let checkpoint=new_transfer_checkpoint(
+            source_identity.clone(),
+            destination_identity.clone(),
+            source_size,
+            source_modified,
+            completed,
+            &prefix,
+        );
+        save_transfer_checkpoint(&checkpoint_path,&checkpoint).map_err(|error|io::Error::new(
+            error.kind(),
+            format!("could not persist checkpoint at {completed}/{source_size} bytes: {error}"),
+        ))?;
+    }
+
+    let source_after=fs::metadata(src)?;
+    if source_after.len()!=source_size||modified_ns(&source_after)!=source_modified{
+        drop(output);
+        let _=remove_if_exists(&part);
+        let _=remove_if_exists(&checkpoint_path);
+        return Err(io::Error::new(io::ErrorKind::Other,"Source changed during transfer; partial data discarded and the next retry will start with a fresh checkpoint"));
+    }
+
+    let source_hash=hash_file(src)?;
+    let part_hash=hash_hex(&prefix);
+    if source_hash!=part_hash{
+        drop(output);
+        let _=remove_if_exists(&part);
+        let _=remove_if_exists(&checkpoint_path);
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"Completed transfer failed SHA-256 verification; partial data discarded"));
+    }
+
+    if let Ok(modified)=source_before.modified(){
+        output.set_times(FileTimes::new().set_modified(modified))?;
+    }
+    output.sync_all()?;
+    drop(output);
+
+    set_internal_file_hidden(&part,false)?;
+    if let Err(error)=replace_file_safely(&part,dst){
+        let _=set_internal_file_hidden(&part,true);
+        return Err(error);
+    }
+    remove_if_exists(&checkpoint_path)?;
+    Ok(())
 }
 
 fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary)->(BTreeMap<String,PathBuf>,bool){
@@ -162,6 +442,7 @@ fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary)->(BTreeMap<
             summary.skipped+=1;
             continue;
         }
+        if entry.file_type().is_file()&&is_internal_sync_artifact(entry.path()){continue;}
         if entry.file_type().is_file(){
             let relative=match entry.path().strip_prefix(root){
                 Ok(value)=>value,
@@ -356,6 +637,7 @@ pub fn run_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
         let entry=match item{Ok(v)=>v,Err(e)=>{log(log_file,&mut s,format!("ERROR scanning source: {e}"));s.errors+=1;continue;}};
         let rel=match entry.path().strip_prefix(&src){Ok(v) if !v.as_os_str().is_empty()=>v,_=>continue};
         if entry.file_type().is_symlink(){log(log_file,&mut s,format!("SKIP symlink: {}",rel.display()));s.skipped+=1;continue;}
+        if entry.file_type().is_file()&&is_internal_sync_artifact(entry.path()){continue;}
         if entry.file_type().is_dir(){if let Err(e)=ensure_dir(&dst,rel){log(log_file,&mut s,format!("ERROR DIR {}: {e}",rel.display()));s.errors+=1;}continue;}
         if !entry.file_type().is_file(){s.skipped+=1;continue;}
         if let Some(parent)=rel.parent(){if let Err(e)=ensure_dir(&dst,parent){log(log_file,&mut s,format!("ERROR DIR {}: {e}",parent.display()));s.errors+=1;continue;}}
@@ -388,31 +670,6 @@ fn hash_file(p:&Path)->io::Result<Vec<u8>>{
     let mut f=File::open(p)?;let mut h=Sha256::new();let mut buf=[0u8;65536];
     loop{let n=f.read(&mut buf)?;if n==0{break;}h.update(&buf[..n]);}Ok(h.finalize().to_vec())
 }
-fn copy_retry(src:&Path,dst:&Path)->io::Result<()>{
-    let mut last=io::Error::new(io::ErrorKind::Other,"Copy failed");
-    for attempt in 1..=RETRIES{
-        let id=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
-        let temp=dst.parent().ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"Destination has no parent"))?
-            .join(format!(".folder-sync-{}-{id}.tmp",std::process::id()));
-        match copy_to_temp(src,&temp){
-            Ok(())=>match replace_file_safely(&temp,dst){Ok(())=>return Ok(()),Err(e)=>{let _=fs::remove_file(&temp);last=e;}},
-            Err(e)=>{let _=fs::remove_file(&temp);last=e;}
-        }
-        if attempt<RETRIES{thread::sleep(RETRY_DELAY);}
-    }Err(last)
-}
-fn copy_to_temp(src:&Path,temp:&Path)->io::Result<()>{
-    let before=fs::metadata(src)?;let mut input=File::open(src)?;
-    let mut output=OpenOptions::new().write(true).create_new(true).open(temp)?;
-    io::copy(&mut input,&mut output)?;output.flush()?;
-    let after=fs::metadata(src)?;
-    if before.len()!=after.len()||before.modified().ok()!=after.modified().ok(){
-        return Err(io::Error::new(io::ErrorKind::Other,"Source changed while copying; next scan will retry"));
-    }
-    if let Ok(t)=before.modified(){let times=FileTimes::new().set_modified(t);output.set_times(times)?;}
-    output.sync_all()?;Ok(())
-}
-
 #[cfg(test)]
 mod tests{
     use super::*;use std::sync::atomic::{AtomicU64,Ordering};
@@ -462,6 +719,99 @@ mod tests{
         assert_eq!(conflict.errors,1);
         assert_eq!(fs::read(a.join("file.txt")).unwrap(),b"source edit");
         assert_eq!(fs::read(b.join("file.txt")).unwrap(),b"destination edit");
+    }
+
+
+    fn seed_partial_transfer(source:&Path,destination:&Path,completed_bytes:u64)->(PathBuf,PathBuf){
+        let (part,checkpoint_path,source_identity,destination_identity)=resume_paths(source,destination).unwrap();
+        let metadata=fs::metadata(source).unwrap();
+        let mut input=File::open(source).unwrap();
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&part).unwrap();
+        let mut prefix=Sha256::new();
+        let mut copied=0u64;
+        let mut buffer=[0u8;65536];
+        while copied<completed_bytes{
+            let length=(completed_bytes-copied).min(buffer.len() as u64) as usize;
+            input.read_exact(&mut buffer[..length]).unwrap();
+            output.write_all(&buffer[..length]).unwrap();
+            prefix.update(&buffer[..length]);
+            copied+=length as u64;
+        }
+        output.sync_all().unwrap();
+        drop(output);
+        let checkpoint=new_transfer_checkpoint(
+            source_identity,
+            destination_identity,
+            metadata.len(),
+            modified_ns(&metadata),
+            completed_bytes,
+            &prefix,
+        );
+        save_transfer_checkpoint(&checkpoint_path,&checkpoint).unwrap();
+        (part,checkpoint_path)
+    }
+
+    #[test]fn resumes_from_last_durable_chunk_and_keeps_old_destination_until_commit(){
+        let t=Temp::new();
+        let source_root=t.0.join("source");
+        let destination_root=t.0.join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination_root).unwrap();
+        let source=source_root.join("large.bin");
+        let destination=destination_root.join("large.bin");
+        let payload=vec![0x5au8;RESUME_CHUNK_SIZE*2+137];
+        fs::write(&source,&payload).unwrap();
+        fs::write(&destination,b"previous complete destination").unwrap();
+
+        let (part,checkpoint)=seed_partial_transfer(&source,&destination,RESUME_CHUNK_SIZE as u64);
+        // Simulate data written after the last durable checkpoint but before
+        // its metadata update; recovery must truncate this uncommitted tail.
+        let mut partial=OpenOptions::new().append(true).open(&part).unwrap();
+        partial.write_all(b"uncheckpointed tail").unwrap();
+        partial.sync_all().unwrap();
+        drop(partial);
+
+        assert_eq!(fs::read(&destination).unwrap(),b"previous complete destination");
+        copy_retry(&source,&destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(),payload);
+        assert!(!part.exists());
+        assert!(!checkpoint.exists());
+    }
+
+    #[test]fn changed_source_invalidates_old_resume_checkpoint(){
+        let t=Temp::new();
+        let source_root=t.0.join("source");
+        let destination_root=t.0.join("destination");
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&destination_root).unwrap();
+        let source=source_root.join("large.bin");
+        let destination=destination_root.join("large.bin");
+        fs::write(&source,vec![0x11u8;RESUME_CHUNK_SIZE+31]).unwrap();
+        let (part,checkpoint)=seed_partial_transfer(&source,&destination,RESUME_CHUNK_SIZE as u64);
+        let replacement=vec![0x22u8;RESUME_CHUNK_SIZE+32];
+        fs::write(&source,&replacement).unwrap();
+
+        copy_retry(&source,&destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(),replacement);
+        assert!(!part.exists());
+        assert!(!checkpoint.exists());
+    }
+
+    #[test]fn internal_transfer_artifacts_are_not_synchronized_as_user_files(){
+        let t=Temp::new();
+        let source=t.0.join("source");
+        let destination=t.0.join("destination");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(source.join(".folder-sync-internal-fake.part"),b"partial").unwrap();
+        fs::write(source.join(".folder-sync-backup-fake.tmp"),b"backup").unwrap();
+        fs::write(source.join("normal.txt"),b"normal").unwrap();
+
+        let result=run_sync(&cfg(&source,&destination),&t.0.join("log"));
+        assert_eq!(result.errors,0);
+        assert_eq!(fs::read(destination.join("normal.txt")).unwrap(),b"normal");
+        assert!(!destination.join(".folder-sync-internal-fake.part").exists());
+        assert!(!destination.join(".folder-sync-backup-fake.tmp").exists());
     }
 
     #[test]fn equal_hash_is_skipped(){let t=Temp::new();let a=t.0.join("src");let b=t.0.join("dst");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();fs::write(a.join("f"),b"same").unwrap();fs::write(b.join("f"),b"same").unwrap();let r=run_sync(&cfg(&a,&b),&t.0.join("log"));assert_eq!(r.copied,0);assert_eq!(r.errors,0);}
