@@ -1,5 +1,24 @@
 $ErrorActionPreference = 'Stop'
 try {
+    if ($args.Count -gt 0 -and $args[0] -eq '-SelfTest') {
+        $passwordBytes = [System.Text.Encoding]::Unicode.GetBytes('CorrectHorse9!')
+        $saltBytes = [System.Text.Encoding]::Unicode.GetBytes(('0123456789abcdef' * 4))
+        $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::new(
+            $passwordBytes,
+            $saltBytes,
+            180000,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256
+        )
+        $actual = $kdf.GetBytes(32)
+        $kdf.Dispose()
+        $actualHex = [System.BitConverter]::ToString($actual).Replace('-', '').ToLowerInvariant()
+        [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
+        [Array]::Clear($saltBytes, 0, $saltBytes.Length)
+        [Array]::Clear($actual, 0, $actual.Length)
+        if ($actualHex -eq '74d30a15db4af1bf1169215b777245ffaa6eee0d5912ca49d9ce4462e4538d77') { exit 0 }
+        exit 1
+    }
+
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
 
