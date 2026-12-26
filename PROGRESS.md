@@ -25,7 +25,7 @@ Updated: 2026-12-26
 - Password-protected Windows uninstall using salted PBKDF2-HMAC-SHA256.
 - Manual uninstall password prompt integrated with the NSIS uninstall lifecycle; incorrect password or Cancel blocks manual removal.
 - In-place app update flow is exempt from uninstall password prompt.
-- Standard Windows uninstall registration (machine-wide for the v1.3.1 Control Panel-compatible candidate).
+- Standard current-user Windows install/uninstall registration.
 - Fixed window with maximize disabled.
 - Image hardening: 12 MiB cap, 10,000 px per side, 20 MP cap, format allow-list and full decode validation.
 - Restricted local Tauri asset protocol and restrictive CSP.
@@ -64,6 +64,7 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 
 - Candidate branch: `fix/compact-window-ui-v1.3.1`.
 - Adaptive fixed window: 400–820 logical pixels wide and 300–560 logical pixels high, calculated from the current monitor work area and DPI scale factor.
+- Machine-wide installer mode for Control Panel → Programs and Features: Tauri `perMachine` install under Program Files with an HKLM uninstall entry; setup requests Administrator/UAC permission.
 - Sync, Advanced and Activity are separate views; advanced options use Profiles, Transfer, Backups, Appearance and Uninstall tabs.
 - Source/Destination controls and Sync actions are moved upward; Save Settings sits beside Stop.
 - Explanatory help is hidden behind click-to-open information buttons.
