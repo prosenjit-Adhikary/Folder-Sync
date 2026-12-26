@@ -23,6 +23,12 @@ try {
     Add-Type -AssemblyName System.Drawing
 
     $settingsPath = Join-Path $env:LOCALAPPDATA 'FolderSync\uninstall-password.ini'
+    $settingsItem = Get-Item -LiteralPath $settingsPath -Force
+    if ($settingsItem.PSIsContainer -or
+        (($settingsItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) -or
+        $settingsItem.Length -gt 512) {
+        exit 3
+    }
     $values = @{}
     foreach ($line in [System.IO.File]::ReadAllLines($settingsPath)) {
         if ($line -match '^(Salt|Hash|Iterations)=([A-Za-z0-9]+)$') {
