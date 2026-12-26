@@ -179,10 +179,10 @@ fn csv_field(value:Option<&serde_json::Value>)->String{
         Some(value)=>value.to_string(),
     };
     if matches!(value,Some(serde_json::Value::String(_)))
-        &&matches!(text.trim_start().chars().next(),Some('='|'+'|'-'|'@'|'\\t'|'\\r'))
+        &&matches!(text.trim_start().chars().next(),Some('='|'+'|'-'|'@'|'\t'|'\r'))
     {
         // Quoting alone does not prevent spreadsheet formula execution.
-        text.insert(0,'\\'');
+        text.insert(0,'\'');
     }
     format!("\"{}\"",text.replace('"',"\"\""))
 }
