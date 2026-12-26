@@ -58,3 +58,26 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - v1.2.1 remains available for patch-only fixes on the v1.2 line; do not put the new v1.3.0 features under that patch version.
 - v1.3.0 is the current feature release; patches on that line use v1.3.1 onward.
 - Preserve all published historical tags/assets.
+
+
+## v1.3.1 compact UI patch — in progress
+
+- Candidate branch: `fix/compact-window-ui-v1.3.1`.
+- Adaptive fixed window: 400–820 logical pixels wide and 300–560 logical pixels high, calculated from the current monitor work area and DPI scale factor.
+- Machine-wide installer mode for Control Panel → Programs and Features: Tauri `perMachine` install under Program Files with an HKLM uninstall entry; setup requests Administrator/UAC permission.
+- Sync, Advanced and Activity are separate views; advanced options use Profiles, Transfer, Backups, Appearance and Uninstall tabs.
+- Source/Destination controls and Sync actions are moved upward; Save Settings sits beside Stop.
+- Explanatory help is hidden behind click-to-open information buttons.
+- Native window auto-sizes once at startup to the current monitor work area, excluding taskbar/dock and accounting for DPI; it remains non-resizable and page-level scrolling is disabled.
+- During manual, scheduled and tray-triggered sync runs, the status light pulses; the automatic scheduler's idle wait is shown with a steady light.
+- Picture Theme enables translucent glass foreground panels while retaining readable controls; the default dark theme remains unchanged.
+- v1.3.1 installer uses Tauri `perMachine` mode so Programs and Features metadata is registered under HKLM; setup requests Administrator/UAC permission. It migrates the known default current-user installation by launching its `/UPDATE` uninstaller as the unelevated signed-in user (not as admin), preserving user data/password before placing the app in Program Files. Custom per-user install locations are left untouched and require manual uninstall.
+- The password verifier launches through NSIS `nsExec`, suppressing the PowerShell console window while retaining the visible password dialog and fail-closed result check.
+- Password controls use separate Enable, Change and Remove flows, protection-state feedback, temporary show/hide and inline validation; the existing PBKDF2 backend is unchanged.
+- Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
+- Added Rust unit tests for full-HD, scaled 1366×768, 1024×600 and small-display sizing cases.
+- Exact-head Windows CI Run #51936305140 for commit `6e319d5132e170d6353ff820a78e0692040453c3` — SUCCESS (frontend, Rust tests, KDF, uninstall registry/verifier checks, NSIS installer and artifact upload).
+
+- Photo Theme rendering follow-up: selected image is moved to a dedicated viewport backdrop and the foreground panels/controls use stronger translucent glass surfaces; real-PC visual confirmation remains outstanding.
+- Control Panel follow-up: switched the candidate to machine-wide `perMachine` installation (HKLM), added migration of the old current-user installation, and added a CI smoke test that actually installs the generated EXE, checks the HKLM Programs and Features entry/Remove metadata, runs its uninstaller, and checks registry cleanup. Exact-head Windows CI and real-PC Control Panel validation are pending.
+

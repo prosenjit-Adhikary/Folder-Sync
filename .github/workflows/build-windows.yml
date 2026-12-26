@@ -50,8 +50,14 @@ jobs:
       - name: Verify Windows uninstall password KDF
         run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File src-tauri/resources/uninstall-password-check.ps1 -SelfTest
 
+      - name: Verify Programs and Features registration and hidden password verifier
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-nsis-uninstall-registration.ps1
+
       - name: Build Windows installer
         run: npm run tauri -- build --bundles nsis
+      - name: Smoke-test actual Programs and Features registration and uninstaller
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-installed-programs-and-features.ps1
+
 
       - name: Upload NSIS installer
         uses: actions/upload-artifact@v4

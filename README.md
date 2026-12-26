@@ -2,11 +2,11 @@
 
 Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
 
-## Latest release — v1.3.0
+## Latest published release — v1.3.0
 
 **[Download Folder Sync v1.3.0 — Windows x64 installer](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
 
-v1.3.0 is the current feature release. It includes all v1.2.0 sync features plus user-uploaded picture themes, persistent theme restore/removal, optional password-protected Windows uninstall, a fixed non-maximizable app window and hardened picture/asset handling.
+v1.3.0 is the latest published feature release. The v1.3.1 compact-interface patch is being prepared; it is not a published download yet. The candidate includes all v1.2.0 sync features plus persistent picture themes with translucent glass foreground panels, a pulsing activity light while a sync run is active, optional password-protected Windows uninstall, adaptive compact window sizing and hardened picture/asset handling.
 
 ## Release history
 
@@ -69,7 +69,7 @@ Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds t
 
 ## Windows acceptance note
 
-The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperability and NSIS packaging. It does not replace interactive checks on a user's own PC. Verify picture upload/restart/removal, password set/change/remove, correct-password uninstall, wrong-password/Cancel blocking and in-place update behaviour on Windows 10/11. The uninstall password is a local-user prompt, not a tamper-proof barrier against a local administrator.
+The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperability and NSIS packaging. The v1.3.1 candidate uses a machine-wide NSIS installation under Program Files and registers its uninstaller under HKLM for Control Panel → Programs and Features. Setup requests Administrator permission and migrates the default previous per-user installation by running its `/UPDATE` uninstaller as the unelevated signed-in user; custom install locations must be uninstalled manually. It does not replace interactive checks on a user's own PC. Verify picture upload/restart/removal, password set/change/remove, correct-password uninstall, wrong-password/Cancel blocking and in-place update behaviour on Windows 10/11. The uninstall password is a local-user prompt, not a tamper-proof barrier against a local administrator.
 
 ## Operational notes
 

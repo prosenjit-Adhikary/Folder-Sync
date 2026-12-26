@@ -15,6 +15,59 @@ document.addEventListener("contextmenu", event => {
 });
 
 const $ = id => document.getElementById(id);
+
+function activateView(name) {
+  document.querySelectorAll("[data-view-button]").forEach(button => {
+    const active = button.dataset.viewButton === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-view-panel]").forEach(panel => {
+    const active = panel.dataset.viewPanel === name;
+    panel.classList.toggle("active", active);
+    panel.hidden = !active;
+  });
+  closeInfoPopovers();
+}
+function activateAdvancedTab(name) {
+  document.querySelectorAll("[data-advanced-tab]").forEach(button => {
+    const active = button.dataset.advancedTab === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-advanced-panel]").forEach(panel => {
+    const active = panel.dataset.advancedPanel === name;
+    panel.classList.toggle("active", active);
+    panel.hidden = !active;
+  });
+  closeInfoPopovers();
+}
+function closeInfoPopovers() {
+  document.querySelectorAll("[data-info-toggle]").forEach(button => {
+    button.setAttribute("aria-expanded", "false");
+    const popover = button.parentElement.querySelector(".info-popover");
+    if (popover) popover.hidden = true;
+  });
+}
+document.querySelectorAll("[data-view-button]").forEach(button =>
+  button.addEventListener("click", () => activateView(button.dataset.viewButton)));
+document.querySelectorAll("[data-advanced-tab]").forEach(button =>
+  button.addEventListener("click", () => activateAdvancedTab(button.dataset.advancedTab)));
+document.addEventListener("click", event => {
+  const toggle = event.target.closest("[data-info-toggle]");
+  if (toggle) {
+    const popover = toggle.parentElement.querySelector(".info-popover");
+    const shouldOpen = toggle.getAttribute("aria-expanded") !== "true";
+    closeInfoPopovers();
+    if (popover && shouldOpen) {
+      popover.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+    }
+  } else if (!event.target.closest(".info-wrap")) closeInfoPopovers();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeInfoPopovers();
+});
 let autoRunning = false;
 let syncing = false;
 
@@ -32,8 +85,7 @@ function log(lines) {
     element.textContent = String(line);
     $("logs").append(element);
   }
-  while ($("logs").children.length > 1200) $("logs").firstChild.remove();
-  $("logs").scrollTop = $("logs").scrollHeight;
+  while ($("logs").children.length > 8) $("logs").firstChild.remove();
 }
 function config() {
   return {
@@ -105,12 +157,6 @@ async function browse(id) {
     if (typeof selected === "string") $(id).value = selected;
   } catch (error) { status("Folder picker failed", "warning"); log(["ERROR: " + error]); }
 }
-async function resizePanels() {
-  await invoke("set_window_panels", {
-    activityExpanded: !$("activityContent").hidden,
-    advancedExpanded: $("advancedSettings").open
-  });
-}
 async function loadProfiles(selected) {
   const names = await invoke("list_profiles");
   const select = $("profileSelect");
@@ -154,7 +200,7 @@ $("previewPlan").onclick = async () => {
 
 $("syncNow").onclick = async () => {
   if (syncing) return;
-  syncing = true; buttons(); status("Syncing now...", "running");
+  syncing = true; buttons(); status("Syncing files...", "transferring");
   try { summary(await invoke("manual_sync", { config: config() }), "Manual sync"); }
   catch (error) { log(["ERROR: " + error]); status("Sync failed", "warning"); }
   finally {
@@ -168,7 +214,7 @@ $("startAuto").onclick = async () => {
     const current = config();
     await invoke("save_config", { config: current });
     const message = await invoke("start_auto_sync", { config: current });
-    autoRunning = true; log([message]); status("Auto-sync running", "running"); buttons();
+    autoRunning = true; log([message]); if (!$("statusPill").classList.contains("transferring")) status("Auto-sync running", "running"); buttons();
   } catch (error) { log(["ERROR: " + error]); status("Could not start", "warning"); }
 };
 $("stopAuto").onclick = async () => {
@@ -186,21 +232,6 @@ $("startup").onchange = async event => {
   }
 };
 
-$("toggleActivity").onclick = async () => {
-  const content = $("activityContent");
-  const expanded = content.hidden;
-  content.hidden = !expanded;
-  $("toggleActivity").textContent = expanded ? "Hide Activity" : "Show Activity";
-  $("toggleActivity").setAttribute("aria-expanded", String(expanded));
-  try { await resizePanels(); }
-  catch (error) {
-    content.hidden = expanded;
-    $("toggleActivity").textContent = expanded ? "Show Activity" : "Hide Activity";
-    $("toggleActivity").setAttribute("aria-expanded", String(!expanded));
-    log(["Could not resize window: " + error]);
-  }
-};
-$("advancedSettings").addEventListener("toggle", () => resizePanels().catch(error => log(["Could not resize window: " + error])));
 
 $("saveProfile").onclick = async () => {
   const name = $("profileName").value.trim();
@@ -255,6 +286,8 @@ $("clearLogs").onclick = () => {
 function applyBackgroundImage(path) {
   const assetUrl = convertFileSrc(path);
   document.documentElement.style.setProperty("--user-background-image", "url(" + JSON.stringify(assetUrl) + ")");
+  document.documentElement.classList.add("photo-theme");
+  document.body.classList.add("photo-theme");
   $("backgroundStatus").textContent = "Custom picture applied";
 }
 async function loadBackgroundImage() {
@@ -262,6 +295,8 @@ async function loadBackgroundImage() {
   if (path) applyBackgroundImage(path);
   else {
     document.documentElement.style.removeProperty("--user-background-image");
+    document.documentElement.classList.remove("photo-theme");
+    document.body.classList.remove("photo-theme");
     $("backgroundStatus").textContent = "Using the default theme";
   }
 }
@@ -287,61 +322,138 @@ $("clearBackground").onclick = async () => {
   try {
     await invoke("clear_background_image");
     document.documentElement.style.removeProperty("--user-background-image");
+    document.documentElement.classList.remove("photo-theme");
+    document.body.classList.remove("photo-theme");
     $("backgroundStatus").textContent = "Using the default theme";
     log(["Custom picture theme removed."]);
   } catch (error) {
     log(["THEME ERROR: " + error]);
   }
 };
+let uninstallMode = "";
+function clearUninstallPasswordForm() {
+  for (const id of ["currentUninstallPassword", "newUninstallPassword", "confirmUninstallPassword"]) $(id).value = "";
+  document.querySelectorAll("[data-password-toggle]").forEach(button => {
+    const input = $(button.dataset.passwordToggle);
+    if (input) input.type = "password";
+    button.textContent = "Show";
+    button.setAttribute("aria-pressed", "false");
+  });
+}
+function uninstallMessage(message, kind = "") {
+  const output = $("uninstallMessage");
+  output.textContent = message;
+  output.dataset.kind = kind;
+}
 async function refreshUninstallPasswordStatus() {
   const enabled = await invoke("uninstall_password_enabled");
-  $("currentPasswordWrap").hidden = !enabled;
-  $("removeUninstallPassword").disabled = !enabled;
-  $("uninstallStatus").textContent = enabled ? "Password protection enabled" : "No password set";
+  $("uninstallActionsHome").hidden = false;
+  $("uninstallEditor").hidden = true;
+  $("enableUninstallPassword").hidden = enabled;
+  $("changeUninstallPassword").hidden = !enabled;
+  $("removeUninstallPassword").hidden = !enabled;
+  $("uninstallStatus").textContent = enabled ? "Password protection is active" : "Password protection is off";
+  $("uninstallDescription").textContent = enabled
+    ? "A password is required before a normal Windows uninstall."
+    : "Protect the normal Windows uninstall action with a password.";
+  $("uninstallState").textContent = enabled ? "PROTECTED" : "NOT PROTECTED";
+  $("uninstallState").dataset.state = enabled ? "enabled" : "disabled";
+  $("uninstallShield").textContent = enabled ? "✓" : "!";
+  uninstallMode = "";
 }
+function openUninstallEditor(mode) {
+  uninstallMode = mode;
+  clearUninstallPasswordForm();
+  $("uninstallActionsHome").hidden = true;
+  $("uninstallEditor").hidden = false;
+  $("currentPasswordWrap").hidden = mode === "enable";
+  $("newPasswordWrap").hidden = mode === "remove";
+  $("confirmPasswordWrap").hidden = mode === "remove";
+  $("uninstallPolicy").textContent = mode === "remove"
+    ? "Enter the current password to confirm removal of uninstall protection."
+    : "Use 8–128 printable ASCII characters. Changing an existing password requires the current password.";
+  $("saveUninstallPassword").textContent = mode === "enable"
+    ? "Enable protection" : (mode === "change" ? "Save new password" : "Confirm removal");
+  $("saveUninstallPassword").className = mode === "remove" ? "danger" : "primary";
+  uninstallMessage(mode === "remove"
+    ? "Protection remains active until the current password is verified."
+    : "Your password is stored as a salted hash on this PC.");
+  const first = mode === "enable" ? "newUninstallPassword" : "currentUninstallPassword";
+  $(first).focus();
+}
+$("enableUninstallPassword").onclick = () => openUninstallEditor("enable");
+$("changeUninstallPassword").onclick = () => openUninstallEditor("change");
+$("removeUninstallPassword").onclick = () => openUninstallEditor("remove");
+$("cancelUninstallEdit").onclick = async () => {
+  clearUninstallPasswordForm();
+  try { await refreshUninstallPasswordStatus(); }
+  catch (error) { uninstallMessage("Could not refresh protection status: " + error, "warning"); }
+};
+document.querySelectorAll("[data-password-toggle]").forEach(button => {
+  button.addEventListener("click", () => {
+    const input = $(button.dataset.passwordToggle);
+    if (!input) return;
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    button.textContent = visible ? "Hide" : "Show";
+    button.setAttribute("aria-pressed", String(visible));
+  });
+});
 $("saveUninstallPassword").onclick = async () => {
   const currentPassword = $("currentUninstallPassword").value;
   const newPassword = $("newUninstallPassword").value;
   const confirmation = $("confirmUninstallPassword").value;
-  try {
-    await invoke("set_uninstall_password", {
-      currentPassword: currentPassword || null,
-      newPassword,
-      confirmation
-    });
-    $("currentUninstallPassword").value = "";
-    $("newUninstallPassword").value = "";
-    $("confirmUninstallPassword").value = "";
-    await refreshUninstallPasswordStatus();
-    log(["Windows uninstall password saved."]);
-  } catch (error) {
-    $("uninstallStatus").textContent = "Password update failed";
-    log(["UNINSTALL PASSWORD ERROR: " + error]);
-  }
-};
-$("removeUninstallPassword").onclick = async () => {
-  const currentPassword = $("currentUninstallPassword").value;
-  if (!currentPassword) {
-    $("uninstallStatus").textContent = "Enter the current password first";
+  const mode = uninstallMode;
+  if (!mode) return;
+  if ((mode === "change" || mode === "remove") && !currentPassword) {
+    uninstallMessage("Enter the current password to continue.", "warning");
+    $("currentUninstallPassword").focus();
     return;
   }
-  if (!confirm("Remove the password required by the Windows uninstaller?")) return;
+  if (mode !== "remove") {
+    if (newPassword.length < 8 || newPassword.length > 128 || !/^[\x20-\x7e]+$/.test(newPassword)) {
+      uninstallMessage("Use 8–128 printable ASCII characters for the new password.", "warning");
+      $("newUninstallPassword").focus();
+      return;
+    }
+    if (newPassword !== confirmation) {
+      uninstallMessage("The new password and confirmation do not match.", "warning");
+      $("confirmUninstallPassword").focus();
+      return;
+    }
+  } else if (!confirm("Remove uninstall password protection? Windows will no longer ask for a password before uninstalling Folder Sync.")) {
+    return;
+  }
+  const button = $("saveUninstallPassword");
+  button.disabled = true;
   try {
-    await invoke("remove_uninstall_password", { currentPassword });
-    $("currentUninstallPassword").value = "";
-    $("newUninstallPassword").value = "";
-    $("confirmUninstallPassword").value = "";
+    if (mode === "remove") {
+      await invoke("remove_uninstall_password", { currentPassword });
+    } else {
+      await invoke("set_uninstall_password", {
+        currentPassword: mode === "change" ? currentPassword : null,
+        newPassword,
+        confirmation
+      });
+    }
+    clearUninstallPasswordForm();
     await refreshUninstallPasswordStatus();
-    log(["Windows uninstall password removed."]);
+    uninstallMessage(mode === "remove"
+      ? "Uninstall password protection has been removed."
+      : (mode === "change" ? "Your uninstall password has been changed." : "Uninstall password protection is now enabled."),
+      "success");
+    log([mode === "remove" ? "Windows uninstall password protection removed."
+      : (mode === "change" ? "Windows uninstall password changed." : "Windows uninstall password enabled.")]);
   } catch (error) {
-    $("uninstallStatus").textContent = "Password removal failed";
+    uninstallMessage(String(error), "warning");
     log(["UNINSTALL PASSWORD ERROR: " + error]);
+  } finally {
+    button.disabled = false;
   }
 };
 
 async function init() {
   try {
-    await resizePanels();
     const saved = await invoke("load_config");
     if (saved) applyConfig(saved);
     else applyConfig({ source: "", destination: "", mode: "one_way" });
@@ -357,6 +469,7 @@ async function init() {
   catch (error) { $("backgroundStatus").textContent = "Saved picture unavailable"; log(["THEME WARN: " + error]); }
   try { await refreshUninstallPasswordStatus(); }
   catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
+  await listen("sync-start", () => status("Syncing files...", "transferring"));
   await listen("sync-update", async event => {
     summary(event.payload, "Automatic sync");
     try { await loadBackups(""); } catch (_) {}
@@ -368,7 +481,7 @@ async function init() {
       const saved = await invoke("load_config");
       if (saved) {
         const message = await invoke("start_auto_sync", { config: saved });
-        autoRunning = true; log([message]); status("Auto-sync running", "running"); buttons();
+        autoRunning = true; log([message]); if (!$("statusPill").classList.contains("transferring")) status("Auto-sync running", "running"); buttons();
       } else log(["No saved settings; configure folders first."]);
     } catch (error) { log(["Startup sync failed: " + error]); status("Startup sync failed", "warning"); }
   }
