@@ -6,7 +6,7 @@ Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + 
 
 **[Download Folder Sync v1.3.0 — Windows x64 installer](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
 
-v1.3.0 is the latest published feature release. The v1.3.1 compact-interface patch is being prepared; it is not a published download yet. It includes all v1.2.0 sync features plus user-uploaded picture themes, persistent theme restore/removal, optional password-protected Windows uninstall, a fixed non-maximizable app window and hardened picture/asset handling.
+v1.3.0 is the latest published feature release. The v1.3.1 compact-interface patch is being prepared; it is not a published download yet. It includes all v1.2.0 sync features plus user-uploaded picture themes, persistent theme restore/removal, optional password-protected Windows uninstall, a non-maximizable app window that adapts to the current display and hardened picture/asset handling.
 
 ## Release history
 

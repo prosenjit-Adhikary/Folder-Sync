@@ -93,7 +93,7 @@ The exact-head Windows CI passed frontend build, 24 Rust tests, PowerShell/Rust 
 
 ## v1.3.1 — Compact interface patch (candidate; not published)
 
-This patch candidate reorganizes the fixed-size window into Sync, Advanced and Activity views. Advanced options use focused tabs with click-to-open information buttons. The Sync screen places source and destination controls at the top and keeps Save Settings beside Stop. The previous automatic window-height expansion is removed. The published v1.3.0 installer remains unchanged; no v1.3.1 download is available until CI passes and the patch is released.
+This patch candidate reorganizes the fixed-size window into Sync, Advanced and Activity views. Advanced options use focused tabs with click-to-open information buttons. The Sync screen places source and destination controls before the action row and keeps Save Settings directly beside Stop. The native window automatically sizes to the current monitor's usable work area and DPI scale, within compact minimum and maximum dimensions; the window remains non-resizable. The published v1.3.0 installer remains unchanged; no v1.3.1 download is available until CI passes and the patch is released.
 
 ## Versioning policy
 

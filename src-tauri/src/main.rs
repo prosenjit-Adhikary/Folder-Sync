@@ -216,6 +216,46 @@ fn set_startup_enabled(enabled: bool) -> Result<(), String> {
     win_replace::set_startup(enabled)
 }
 
+fn adaptive_window_size(work_area_width: u32, work_area_height: u32, scale_factor: f64) -> (u32, u32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let available_width = (work_area_width as f64 / scale).floor() as u32;
+    let available_height = (work_area_height as f64 / scale).floor() as u32;
+
+    // These margins leave room for native window decorations and keep the
+    // window clear of the work-area edges (taskbar/dock already excluded).
+    let width = available_width.saturating_sub(24).clamp(400, 820);
+    let height = available_height.saturating_sub(48).clamp(300, 560);
+    (width, height)
+}
+
+fn fit_window_to_work_area(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let monitor = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .or(window.primary_monitor().map_err(|error| error.to_string())?);
+
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+
+    let work_area = monitor.work_area();
+    let (width, height) = adaptive_window_size(
+        work_area.size.width,
+        work_area.size.height,
+        monitor.scale_factor(),
+    );
+
+    window
+        .set_size(tauri::LogicalSize::new(width as f64, height as f64))
+        .map_err(|error| error.to_string())?;
+    window.center().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn main() {
     let auto_running = Arc::new(AtomicBool::new(false));
     let auto_generation = Arc::new(AtomicU64::new(0));
@@ -233,6 +273,12 @@ fn main() {
             latest_config: Arc::clone(&latest_config),
         })
         .setup(move |app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = fit_window_to_work_area(&window) {
+                    eprintln!("Could not size Folder Sync for the current display: {error}");
+                }
+            }
+
             let show_item = MenuItem::with_id(app, "show", "Open Folder Sync", true, None::<&str>)?;
             let sync_item = MenuItem::with_id(app, "sync_now", "Sync Now", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
@@ -346,6 +392,19 @@ fn main() {
 #[cfg(test)]
 mod scheduler_tests {
     use super::*;
+
+    #[test]
+    fn adaptive_window_size_respects_work_area_and_dpi_scale() {
+        assert_eq!(adaptive_window_size(1920, 1080, 1.0), (820, 560));
+        assert_eq!(adaptive_window_size(1366, 768, 1.5), (820, 464));
+        assert_eq!(adaptive_window_size(1024, 600, 1.25), (795, 432));
+    }
+
+    #[test]
+    fn adaptive_window_size_has_safe_minimums_for_small_displays() {
+        assert_eq!(adaptive_window_size(640, 480, 1.5), (402, 300));
+        assert_eq!(adaptive_window_size(800, 600, 0.0), (776, 552));
+    }
 
     #[test]
     fn stopped_scheduler_generation_cannot_run_after_restart() {

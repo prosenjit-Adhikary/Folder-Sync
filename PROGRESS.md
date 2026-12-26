@@ -63,10 +63,11 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 ## v1.3.1 compact UI patch — in progress
 
 - Candidate branch: `fix/compact-window-ui-v1.3.1`.
-- Compact fixed window target: 820×430 logical pixels.
+- Adaptive fixed window: 400–820 logical pixels wide and 300–560 logical pixels high, calculated from the current monitor work area and DPI scale factor.
 - Sync, Advanced and Activity are separate views; advanced options use Profiles, Transfer, Backups, Appearance and Uninstall tabs.
 - Source/Destination controls and Sync actions are moved upward; Save Settings sits beside Stop.
 - Explanatory help is hidden behind click-to-open information buttons.
-- Previous dynamic native window expansion is removed; page-level scrolling is disabled.
+- Native window auto-sizes once at startup to the current monitor work area, excluding taskbar/dock and accounting for DPI; it remains non-resizable and page-level scrolling is disabled.
 - Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
+- Added Rust unit tests for full-HD, scaled 1366×768, 1024×600 and small-display sizing cases.
 - Windows CI and manual visual acceptance are pending.
