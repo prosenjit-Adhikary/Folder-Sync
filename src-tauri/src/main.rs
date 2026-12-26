@@ -352,6 +352,17 @@ fn main() {
                 })
                 .build(app)?;
 
+            // Fit the window before showing it so low-resolution displays never
+            // briefly render an oversized, clipped initial window. Background
+            // startup remains hidden until the normal auto-sync launch flow.
+            if !is_startup_launch() {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(error) = window.show() {
+                        eprintln!("Could not show Folder Sync window: {error}");
+                    }
+                }
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {

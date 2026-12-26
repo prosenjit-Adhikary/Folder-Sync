@@ -82,3 +82,6 @@ footer{height:10px;min-height:10px;flex:none;justify-content:space-between;color
   #logs{height:auto;min-height:0;flex:1}
   footer{margin-top:2px}
 }
+
+.setting-end .info-wrap .info-popover{left:auto;right:0}
+.inline-info .info-wrap .info-popover{top:auto;bottom:22px}
