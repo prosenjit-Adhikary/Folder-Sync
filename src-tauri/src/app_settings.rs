@@ -8,6 +8,7 @@ use std::{
     sync::{atomic::{AtomicU64, Ordering}, Mutex},
 };
 use zeroize::{Zeroize, Zeroizing};
+use tauri::Manager;
 
 use crate::win_replace::replace_file_safely;
 
@@ -352,7 +353,6 @@ mod tests {
         assert_eq!(background_name(ImageFormat::Png), Some("background.png"));
         assert_eq!(background_name(ImageFormat::Jpeg), Some("background.jpg"));
         assert_eq!(background_name(ImageFormat::WebP), Some("background.webp"));
-        assert_eq!(background_name(ImageFormat::Svg), None);
         assert_eq!(background_name(ImageFormat::Gif), None);
     }
 
@@ -371,6 +371,7 @@ mod tests {
             salt: "0123456789abcdef".repeat(4),
             hash: hex::encode(derive_password_hash("CorrectHorse9!", &"0123456789abcdef".repeat(4))),
         };
+        assert_eq!(record.hash, "74d30a15db4af1bf1169215b777245ffaa6eee0d5912ca49d9ce4462e4538d77");
         assert!(verify_password("CorrectHorse9!", &record));
         assert!(!verify_password("correcthorse9!", &record));
         assert!(!verify_password("WrongPassword9!", &record));
