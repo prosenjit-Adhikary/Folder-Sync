@@ -66,6 +66,7 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
             if let Some(current_config) = current {
                 match sync_gate.try_lock() {
                     Ok(_guard) => {
+                        let _ = app.emit("sync-start", ());
                         let result = run_sync(&current_config, &log_path());
                         let _ = app.emit("sync-update", result);
                     }
@@ -320,6 +321,7 @@ fn main() {
                             thread::spawn(move || {
                                 match gate.try_lock() {
                                     Ok(_guard) => {
+                                        let _ = app_handle.emit("sync-start", ());
                                         let result = run_sync(&current_config, &log_path());
                                         let _ = app_handle.emit("sync-update", result);
                                     }

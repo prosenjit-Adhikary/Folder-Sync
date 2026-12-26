@@ -68,6 +68,8 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Source/Destination controls and Sync actions are moved upward; Save Settings sits beside Stop.
 - Explanatory help is hidden behind click-to-open information buttons.
 - Native window auto-sizes once at startup to the current monitor work area, excluding taskbar/dock and accounting for DPI; it remains non-resizable and page-level scrolling is disabled.
+- During manual, scheduled and tray-triggered sync runs, the status light pulses; the automatic scheduler's idle wait is shown with a steady light.
+- Picture Theme enables translucent glass foreground panels while retaining readable controls; the default dark theme remains unchanged.
 - Candidate app version: 1.3.1. No release/tag/installer is published by this candidate.
 - Added Rust unit tests for full-HD, scaled 1366×768, 1024×600 and small-display sizing cases.
 - Windows CI and manual visual acceptance are pending.

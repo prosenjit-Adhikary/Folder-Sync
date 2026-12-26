@@ -200,7 +200,7 @@ $("previewPlan").onclick = async () => {
 
 $("syncNow").onclick = async () => {
   if (syncing) return;
-  syncing = true; buttons(); status("Syncing now...", "running");
+  syncing = true; buttons(); status("Syncing files...", "transferring");
   try { summary(await invoke("manual_sync", { config: config() }), "Manual sync"); }
   catch (error) { log(["ERROR: " + error]); status("Sync failed", "warning"); }
   finally {
@@ -214,7 +214,7 @@ $("startAuto").onclick = async () => {
     const current = config();
     await invoke("save_config", { config: current });
     const message = await invoke("start_auto_sync", { config: current });
-    autoRunning = true; log([message]); status("Auto-sync running", "running"); buttons();
+    autoRunning = true; log([message]); if (!$("statusPill").classList.contains("transferring")) status("Auto-sync running", "running"); buttons();
   } catch (error) { log(["ERROR: " + error]); status("Could not start", "warning"); }
 };
 $("stopAuto").onclick = async () => {
@@ -286,6 +286,7 @@ $("clearLogs").onclick = () => {
 function applyBackgroundImage(path) {
   const assetUrl = convertFileSrc(path);
   document.documentElement.style.setProperty("--user-background-image", "url(" + JSON.stringify(assetUrl) + ")");
+  document.body.classList.add("photo-theme");
   $("backgroundStatus").textContent = "Custom picture applied";
 }
 async function loadBackgroundImage() {
@@ -293,6 +294,7 @@ async function loadBackgroundImage() {
   if (path) applyBackgroundImage(path);
   else {
     document.documentElement.style.removeProperty("--user-background-image");
+    document.body.classList.remove("photo-theme");
     $("backgroundStatus").textContent = "Using the default theme";
   }
 }
@@ -318,6 +320,7 @@ $("clearBackground").onclick = async () => {
   try {
     await invoke("clear_background_image");
     document.documentElement.style.removeProperty("--user-background-image");
+    document.body.classList.remove("photo-theme");
     $("backgroundStatus").textContent = "Using the default theme";
     log(["Custom picture theme removed."]);
   } catch (error) {
@@ -387,6 +390,7 @@ async function init() {
   catch (error) { $("backgroundStatus").textContent = "Saved picture unavailable"; log(["THEME WARN: " + error]); }
   try { await refreshUninstallPasswordStatus(); }
   catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
+  await listen("sync-start", () => status("Syncing files...", "transferring"));
   await listen("sync-update", async event => {
     summary(event.payload, "Automatic sync");
     try { await loadBackups(""); } catch (_) {}
@@ -398,7 +402,7 @@ async function init() {
       const saved = await invoke("load_config");
       if (saved) {
         const message = await invoke("start_auto_sync", { config: saved });
-        autoRunning = true; log([message]); status("Auto-sync running", "running"); buttons();
+        autoRunning = true; log([message]); if (!$("statusPill").classList.contains("transferring")) status("Auto-sync running", "running"); buttons();
       } else log(["No saved settings; configure folders first."]);
     } catch (error) { log(["Startup sync failed: " + error]); status("Startup sync failed", "warning"); }
   }

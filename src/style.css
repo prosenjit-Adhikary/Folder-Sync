@@ -85,3 +85,42 @@ footer{height:10px;min-height:10px;flex:none;justify-content:space-between;color
 
 .setting-end .info-wrap .info-popover{left:auto;right:0}
 .inline-info .info-wrap .info-popover{top:auto;bottom:22px}
+
+
+/* A photo theme uses translucent glass surfaces so the picture remains visible
+   behind the foreground UI without sacrificing readable controls. */
+body.photo-theme{
+  background-image:linear-gradient(rgba(6,12,22,.24),rgba(6,12,22,.38)),var(--user-background-image,none),radial-gradient(ellipse at 80% -15%,rgba(35,99,160,.22),transparent 42%),#0b1220;
+}
+body.photo-theme .panel{
+  background:rgba(11,19,32,.58);
+  border-color:rgba(148,171,198,.44);
+  backdrop-filter:blur(20px) saturate(1.2);
+  -webkit-backdrop-filter:blur(20px) saturate(1.2);
+}
+body.photo-theme .main-nav{background:rgba(16,27,43,.60)}
+body.photo-theme .pill{background:rgba(21,31,48,.68)}
+body.photo-theme .setting,
+body.photo-theme .advanced-item{background:rgba(17,30,48,.66)}
+body.photo-theme .stats div{background:rgba(16,28,45,.68)}
+body.photo-theme #logs{background:rgba(9,19,33,.70)}
+body.photo-theme .info-popover{background:rgba(16,29,46,.96)}
+
+/* The status light pulses only while a sync run is active, not while the
+   automatic scheduler is waiting for its next interval. */
+.pill.transferring{
+  color:#d9f4ff;
+  border-color:#377da4;
+  background:#142c3e;
+}
+.pill.transferring i{
+  background:#62d7ff;
+  animation:transfer-light-pulse .9s ease-in-out infinite;
+}
+@keyframes transfer-light-pulse{
+  0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(98,215,255,0)}
+  50%{opacity:.28;box-shadow:0 0 0 4px rgba(98,215,255,.20)}
+}
+@media(prefers-reduced-motion:reduce){
+  .pill.transferring i{animation:none}
+}
