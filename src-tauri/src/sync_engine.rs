@@ -6,6 +6,7 @@ use walkdir::WalkDir;
 use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 
 const RESUME_CHUNK_SIZE:usize=8*1024*1024;
+const MAX_SUMMARY_LOG_LINES:usize=1200;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
@@ -276,7 +277,12 @@ fn append_sync_report(config:&SyncConfig,summary:&SyncSummary)->io::Result<()>{
 }
 fn log(p:&Path,s:&mut SyncSummary,msg:impl AsRef<str>){
     let line=format!("[{}] {}",Local::now().format("%Y-%m-%d %H:%M:%S"),msg.as_ref());
-    s.logs.push(line.clone());if let Some(parent)=p.parent(){let _=fs::create_dir_all(parent);}
+    if s.logs.len()<MAX_SUMMARY_LOG_LINES{
+        s.logs.push(line.clone());
+    }else if s.logs.len()==MAX_SUMMARY_LOG_LINES{
+        s.logs.push(format!("Additional activity lines were saved to {}.",p.display()));
+    }
+    if let Some(parent)=p.parent(){let _=fs::create_dir_all(parent);}
     if let Ok(mut f)=OpenOptions::new().create(true).append(true).open(p){let _=writeln!(f,"{line}");}
 }
 fn absolute_lexical(p:&Path)->io::Result<PathBuf>{
@@ -1117,6 +1123,19 @@ mod tests{
         let mut invalid=config;
         invalid.retry_delay_secs=0;
         assert!(validate_options(&invalid).is_err());
+    }
+
+    #[test]fn returned_log_buffer_is_bounded_but_disk_log_keeps_all_lines(){
+        let t=Temp::new();
+        let path=t.0.join("complete.log");
+        let mut summary=SyncSummary::default();
+        let total=MAX_SUMMARY_LOG_LINES+10;
+        for index in 0..total{
+            log(&path,&mut summary,format!("entry {index}"));
+        }
+        assert_eq!(summary.logs.len(),MAX_SUMMARY_LOG_LINES+1);
+        assert!(summary.logs.last().unwrap().contains("Additional activity lines"));
+        assert_eq!(fs::read_to_string(path).unwrap().lines().count(),total);
     }
 
     #[test]fn csv_fields_escape_quotes_commas_and_newlines(){
