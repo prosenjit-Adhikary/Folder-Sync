@@ -404,7 +404,7 @@ fn state_path(src:&Path,dst:&Path)->PathBuf{
     digest.update(pair[0].as_bytes());
     digest.update([0]);
     digest.update(pair[1].as_bytes());
-    let path=app_data_path().join("state");
+    let mut path=app_data_path().join("state");
     path.push(format!("{}.json",hex::encode(digest.finalize())));
     path
 }
