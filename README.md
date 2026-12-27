@@ -55,6 +55,47 @@ The application version must match in package.json, src-tauri/Cargo.toml, src-ta
 
 Core functionality also includes manual and scheduled synchronization, local folders and SMB/UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup and persistent activity logs.
 
+## Linux and macOS support (candidate)
+
+The cross-platform branch is adding native Linux and macOS builds without changing the published Windows release.
+
+- **Linux x86_64:** Debian package (.deb) and AppImage.
+- **macOS:** DMG packages for Apple Silicon (arm64) and Intel (x86_64).
+- Settings, profiles, backups, logs, sync history and picture themes use each operating system's per-user application-data directory.
+- Run at sign-in uses the operating system's native autostart mechanism.
+- The Windows-only uninstall-password panel and Windows installer migration are not shown on Linux or macOS.
+- On Linux and macOS, network shares should be mounted by the operating system and selected as ordinary folders. Windows UNC paths such as `\\\\server\\share` are Windows-specific.
+- File synchronization, SHA-256 verification, preview, two-way conflict protection, backups and profiles are shared Rust functionality.
+
+### Linux build prerequisites
+
+On Ubuntu 24.04 / Debian-based distributions, install the Tauri WebKitGTK and GTK build dependencies before building:
+
+```sh
+sudo apt-get install build-essential curl wget file libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev patchelf \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev
+npm install
+npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+npm run build
+cd src-tauri && cargo test && cd ..
+npm run tauri -- build --bundles deb,appimage
+```
+
+### macOS build prerequisites
+
+Install Xcode Command Line Tools, Node.js 22 and stable Rust. Then:
+
+```sh
+npm install
+npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+npm run build
+cd src-tauri && cargo test && cd ..
+npm run tauri -- build --bundles dmg
+```
+
+macOS distribution is currently unsigned; Gatekeeper may require the user to approve or remove quarantine for a locally built package. Code signing and notarization require an Apple Developer account and are not part of the free CI build.
+
 ## Build on Windows 10/11
 
 Requirements: Node.js 22, Rust stable/MSVC, Microsoft C++ Build Tools and WebView2 Runtime.
