@@ -229,8 +229,8 @@ fn is_windows() -> bool {
 }
 
 #[tauri::command]
-fn get_platform() -> &'static str {
-    std::env::consts::OS
+fn get_platform() -> String {
+    std::env::consts::OS.to_string()
 }
 
 fn adaptive_window_size(work_area_width: u32, work_area_height: u32, scale_factor: f64) -> (u32, u32) {
