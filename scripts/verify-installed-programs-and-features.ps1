@@ -94,8 +94,18 @@ if (-not $installer) { throw "No x64 NSIS installer found in $bundleDir" }
 Write-Output 'Installing the new machine-wide candidate; setup must migrate the old HKCU install with /UPDATE.'
 Invoke-InstallerProcess -FilePath $installer.FullName -Arguments '/S' -Description 'Install v1.3.1 machine-wide candidate and migrate v1.3.0' -TimeoutSeconds 300
 
+# RunAsUser starts the previous uninstaller asynchronously in the user's
+# session. Give that unelevated process a bounded window to remove its HKCU
+# registration after the new machine-wide installer has returned.
+$migrationDeadline = [DateTime]::UtcNow.AddSeconds(60)
 $migratedUserEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::CurrentUser)
-if ($migratedUserEntry) { throw 'The previous HKCU per-user uninstall registration remained after migration.' }
+while ($migratedUserEntry -and [DateTime]::UtcNow -lt $migrationDeadline) {
+    Start-Sleep -Milliseconds 500
+    $migratedUserEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::CurrentUser)
+}
+if ($migratedUserEntry) {
+    throw 'The previous HKCU per-user uninstall registration remained 60 seconds after migration launch.'
+}
 if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'User data sentinel was lost during migration.' }
 Write-Output 'PASS: previous current-user installation was removed through an unelevated /UPDATE launch and user data was preserved.'
 
