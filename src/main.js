@@ -456,6 +456,9 @@ $("saveUninstallPassword").onclick = async () => {
 async function init() {
   try {
     isWindowsPlatform = await invoke("is_windows");
+    const platformName = await invoke("get_platform");
+    $("platformLabel").textContent = platformName === "macos" ? "macOS · Rust · Tauri" :
+      (platformName === "windows" ? "Windows · Rust · Tauri" : "Linux · Rust · Tauri");
     if (!isWindowsPlatform) {
       const startupSetting = $("startup").closest(".setting");
       if (startupSetting) startupSetting.hidden = true;
