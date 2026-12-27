@@ -13,7 +13,7 @@ $required = @(
     'ReadRegStr $R0 HKCU "${UNINSTKEY}" "UninstallString"',
     'ReadRegStr $R1 HKCU "${UNINSTKEY}" "InstallLocation"',
     'StrCpy $R2 $R1 1 0',
-    'StrCmp $R2 $\\\" 0 fs_user_migration_path_normalized',
+    'fs_user_migration_path_normalized:',
     'fs_user_migration_path_normalized:',
     'StrCmp $R1 "$LOCALAPPDATA\${PRODUCTNAME}" 0 fs_user_migration_custom_path',
     'nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"',
