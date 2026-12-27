@@ -401,11 +401,10 @@ fn main() {
                 if state.tray_available.load(Ordering::SeqCst) {
                     api.prevent_close();
                     let _ = window.hide();
-                } else if cfg!(target_os = "linux") {
-                    window.app_handle().exit(0);
                 } else {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    // Without a tray there is no reliable background/reopen
+                    // surface on every desktop, so closing exits cleanly.
+                    window.app_handle().exit(0);
                 }
             }
         })
