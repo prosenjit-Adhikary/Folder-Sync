@@ -281,7 +281,7 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--startup".to_string()])))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--startup"])))
         .manage(AppState {
             auto_running: Arc::clone(&auto_running),
             auto_generation: Arc::clone(&auto_generation),
