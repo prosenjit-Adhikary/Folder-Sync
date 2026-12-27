@@ -79,7 +79,7 @@ npm install
 npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
 npm run build
 cd src-tauri && cargo test && cd ..
-npm run tauri -- build --bundles deb,appimage
+npm run tauri -- build --bundles deb,appimage,rpm
 ```
 
 ### macOS build prerequisites
