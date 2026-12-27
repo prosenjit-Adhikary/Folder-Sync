@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   linux:
-    name: Linux x64 (AppImage + Debian)
+    name: Linux x64 (AppImage + Debian + RPM)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout source
