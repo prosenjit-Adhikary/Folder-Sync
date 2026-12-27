@@ -53,7 +53,7 @@ function Invoke-InstallerProcess {
             }
             $process.WaitForExit()
             if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
-                Write-Warning "Last NSIS installer log lines for $Description:"
+                Write-Warning "Last NSIS installer log lines for ${Description}:"
                 Get-Content -LiteralPath $InstallerLogPath -Tail 100 | ForEach-Object { Write-Output "NSIS: $_" }
             } elseif ($InstallerLogPath) {
                 Write-Warning "NSIS did not create the requested log; this can indicate that execution never reached the installer UI/runtime (for example, an elevation prompt)."
