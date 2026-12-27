@@ -461,11 +461,11 @@ async function init() {
       (platformName === "windows" ? "Windows · Rust · Tauri" : "Linux · Rust · Tauri");
     if (!isWindowsPlatform) {
       const startupSetting = $("startup").closest(".setting");
-      if (startupSetting) startupSetting.hidden = true;
+      if (startupSetting) { startupSetting.hidden = true; startupSetting.style.display = "none"; }
       const uninstallTab = document.querySelector('[data-advanced-tab="uninstall"]');
       const uninstallPanel = document.querySelector('[data-advanced-panel="uninstall"]');
-      if (uninstallTab) uninstallTab.hidden = true;
-      if (uninstallPanel) uninstallPanel.hidden = true;
+      if (uninstallTab) { uninstallTab.hidden = true; uninstallTab.style.display = "none"; }
+      if (uninstallPanel) { uninstallPanel.hidden = true; uninstallPanel.style.display = "none"; }
       $("appearanceTitle").textContent = "Picture theme";
     }
   } catch (error) { log(["Platform detection unavailable: " + error]); }
