@@ -35,6 +35,8 @@ fs_user_migration_not_running:
   ; can need its own process lifetime to finish, and blocking this elevated
   ; installer deadlocks the upgrade path. The post-install smoke test verifies
   ; that the HKCU registration is eventually removed.
+  Goto fs_user_migration_done
+
 fs_user_migration_app_running:
   MessageBox MB_ICONSTOP|MB_OK "Close Folder Sync before installing the machine-wide version, then run this installer again. The existing installation has been left untouched."
   Abort
@@ -45,10 +47,6 @@ fs_user_migration_custom_path:
 
 fs_user_migration_launch_failed:
   MessageBox MB_ICONSTOP|MB_OK "The previous per-user Folder Sync copy could not be started safely as the signed-in user. Close Folder Sync and uninstall the old copy manually, then run this installer again. The old installation has been left in place."
-  Abort
-
-fs_user_migration_timeout:
-  MessageBox MB_ICONSTOP|MB_OK "The previous per-user Folder Sync uninstall did not finish. The old installation has been left in place. Close Folder Sync, uninstall it manually, then run this installer again."
   Abort
 
 fs_user_migration_invalid:
