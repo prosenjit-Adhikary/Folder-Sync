@@ -59,7 +59,7 @@ Core functionality also includes manual and scheduled synchronization, local fol
 
 The cross-platform branch is adding native Linux and macOS builds without changing the published Windows release.
 
-- **Linux x86_64:** Debian package (.deb), RPM package (.rpm) and AppImage.
+- **Linux x86_64:** distro-neutral Flatpak bundle (primary) and portable AppImage. No `.deb` or `.rpm` packages are produced.
 - **macOS:** DMG packages for Apple Silicon (arm64) and Intel (x86_64).
 - Settings, profiles, backups, logs, sync history and picture themes use each operating system's per-user application-data directory.
 - Run at sign-in uses the operating system's native autostart mechanism.
@@ -67,9 +67,29 @@ The cross-platform branch is adding native Linux and macOS builds without changi
 - On Linux and macOS, network shares should be mounted by the operating system and selected as ordinary folders. Windows UNC paths such as `\\\\server\\share` are Windows-specific.
 - File synchronization, SHA-256 verification, preview, two-way conflict protection, backups and profiles are shared Rust functionality.
 
-### Linux build prerequisites
+### Linux distribution and installation
 
-On Ubuntu 24.04 / Debian-based distributions, install the Tauri WebKitGTK and GTK build dependencies before building:
+Flatpak is the primary Linux distribution format. It uses the GNOME 48 runtime, so the application does not depend on the host distribution shipping the same GTK/WebKitGTK library versions. It is suitable for Flatpak-enabled distributions such as Ubuntu, Debian, Fedora, Linux Mint, Arch, openSUSE and other compatible desktops.
+
+Install Flatpak and enable Flathub using your distribution's official instructions, then install the downloaded bundle:
+
+```sh
+flatpak install --user ./Folder-Sync-Linux-x86_64.flatpak
+flatpak run com.prosenjit.folder-sync
+```
+
+Folder Sync needs access to arbitrary source and destination folders for background synchronization. The Flatpak therefore requests host filesystem access; review this permission before installing. File selection uses the desktop portal where available.
+
+AppImage is provided as a portable alternative:
+
+```sh
+chmod +x Folder-Sync.AppImage
+./Folder-Sync.AppImage
+```
+
+AppImage is not as isolated as Flatpak and still relies on compatible host desktop libraries. For the broadest distro compatibility, use the Flatpak bundle. Neither format guarantees support for every historical distro release, CPU architecture or unsupported desktop environment.
+
+To build on a supported Linux development host, install the Tauri GTK/WebKitGTK build dependencies:
 
 ```sh
 sudo apt-get install build-essential curl wget file libssl-dev \
@@ -79,9 +99,10 @@ npm install
 npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
 npm run build
 cd src-tauri && cargo test && cd ..
-npm run tauri -- build --bundles deb,appimage,rpm
+npm run tauri -- build --bundles appimage
 ```
 
+The CI workflow additionally installs Flatpak/flatpak-builder, the GNOME 48 runtime and SDK, and builds the `.flatpak` bundle. It does not build `.deb` or `.rpm` packages.
 ### macOS build prerequisites
 
 Install Xcode Command Line Tools, Node.js 22 and stable Rust. Then:
