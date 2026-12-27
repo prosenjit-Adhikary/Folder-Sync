@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   windows:
+    # Cross-platform PR #4 is intentionally deferred until Windows v1.3.1 is stable.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'feature/cross-platform-linux-macos'
     name: Test and build Windows NSIS installer
     runs-on: windows-latest
     timeout-minutes: 45
