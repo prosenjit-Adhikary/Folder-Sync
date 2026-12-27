@@ -203,8 +203,9 @@ fn is_startup_launch() -> bool {
 }
 
 #[tauri::command]
-fn hide_startup_window(app: tauri::AppHandle) {
-    if is_startup_launch() {
+fn hide_startup_window(app: tauri::AppHandle, state: State<'_, AppState>) {
+    // Never leave a startup-launched app invisible when this desktop has no tray.
+    if is_startup_launch() && state.tray_available.load(Ordering::SeqCst) {
         if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
     }
 }
@@ -384,7 +385,7 @@ fn main() {
             // Fit the window before showing it so low-resolution displays never
             // briefly render an oversized, clipped initial window. Background
             // startup remains hidden until the normal auto-sync launch flow.
-            if !is_startup_launch() {
+            if !is_startup_launch() || !tray_available.load(Ordering::SeqCst) {
                 if let Some(window) = app.get_webview_window("main") {
                     if let Err(error) = window.show() {
                         eprintln!("Could not show Folder Sync window: {error}");
