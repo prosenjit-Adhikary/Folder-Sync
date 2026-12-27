@@ -24,6 +24,7 @@ struct AppState {
     auto_control: Arc<Mutex<()>>,
     sync_gate: Arc<Mutex<()>>,
     latest_config: Arc<Mutex<Option<SyncConfig>>>,
+    tray_available: Arc<AtomicBool>,
 }
 
 fn auto_worker_active(running:&AtomicBool,generation:&AtomicU64,worker_generation:u64)->bool{
@@ -278,6 +279,7 @@ fn main() {
     let auto_control = Arc::new(Mutex::new(()));
     let sync_gate = Arc::new(Mutex::new(()));
     let latest_config = Arc::new(Mutex::new(None));
+    let tray_available = Arc::new(AtomicBool::new(false));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -288,8 +290,10 @@ fn main() {
             auto_control: Arc::clone(&auto_control),
             sync_gate: Arc::clone(&sync_gate),
             latest_config: Arc::clone(&latest_config),
+            tray_available: Arc::clone(&tray_available),
         })
         .setup(move |app| {
+            let tray_available = Arc::clone(&tray_available);
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(error) = fit_window_to_work_area(&window) {
                     eprintln!("Could not size Folder Sync for the current display: {error}");
@@ -318,7 +322,7 @@ fn main() {
             let config = Arc::clone(&latest_config);
             let gate = Arc::clone(&sync_gate);
 
-            TrayIconBuilder::new()
+            let tray_result = TrayIconBuilder::new()
                 .icon(tray_image)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -368,7 +372,14 @@ fn main() {
                         }
                     }
                 })
-                .build(app)?;
+                .build(app);
+            match tray_result {
+                Ok(_) => tray_available.store(true, Ordering::SeqCst),
+                Err(error) => {
+                    eprintln!("System tray is unavailable; using the desktop close behavior: {error}");
+                    tray_available.store(false, Ordering::SeqCst);
+                }
+            }
 
             // Fit the window before showing it so low-resolution displays never
             // briefly render an oversized, clipped initial window. Background
@@ -385,8 +396,16 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let state = window.app_handle().state::<AppState>();
+                if state.tray_available.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if cfg!(target_os = "linux") {
+                    window.app_handle().exit(0);
+                } else {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
