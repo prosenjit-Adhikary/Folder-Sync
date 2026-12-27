@@ -30,13 +30,45 @@ function Get-UninstallerPath([string]$command) {
     return ($command -split '\s+', 2)[0]
 }
 
+function Invoke-InstallerProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string]$Arguments,
+        [Parameter(Mandatory = $true)][string]$Description,
+        [ValidateRange(1, 1800)][int]$TimeoutSeconds = 300
+    )
+
+    Write-Output "START: $Description (timeout: $TimeoutSeconds seconds)"
+    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
+    try {
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            Write-Error "$Description exceeded its $TimeoutSeconds-second timeout; terminating the process."
+            try { $process.Kill($true) } catch {
+                try { $process.Kill() } catch { Write-Warning "Could not terminate process $($process.Id): $_" }
+            }
+            $process.WaitForExit()
+            throw "$Description timed out."
+        }
+
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            throw "$Description failed with exit code $($process.ExitCode)."
+        }
+        Write-Output "PASS: $Description (exit code 0)"
+    } finally {
+        $process.Dispose()
+    }
+}
+
 # Install the last current-user release first, then exercise the v1.3.1
 # migration to perMachine. This reproduces an upgrade from the shipped app.
 $legacyInstaller = Join-Path $env:RUNNER_TEMP 'Folder.Sync_1.3.0_x64-setup.exe'
 $legacyUrl = 'https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe'
-Invoke-WebRequest -Uri $legacyUrl -OutFile $legacyInstaller
-$legacySetup = Start-Process -FilePath $legacyInstaller -ArgumentList '/S' -Wait -PassThru
-if ($legacySetup.ExitCode -ne 0) { throw "v1.3.0 current-user install failed: $($legacySetup.ExitCode)" }
+Write-Output "Downloading legacy installer from $legacyUrl (timeout: 120 seconds)."
+Invoke-WebRequest -Uri $legacyUrl -OutFile $legacyInstaller -TimeoutSec 120
+if (-not (Test-Path -LiteralPath $legacyInstaller -PathType Leaf)) { throw 'Legacy installer download did not produce a file.' }
+Invoke-InstallerProcess -FilePath $legacyInstaller -Arguments '/S' -Description 'Install legacy v1.3.0 per-user release' -TimeoutSeconds 300
+
 $oldEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::CurrentUser)
 if (-not $oldEntry -or $oldEntry.DisplayName -ne 'Folder Sync' -or $oldEntry.DisplayVersion -ne '1.3.0') {
     throw 'The legacy v1.3.0 per-user uninstall entry was not created as expected.'
@@ -60,8 +92,7 @@ $installer = Get-ChildItem -LiteralPath $bundleDir -Filter '*_x64-setup.exe' -Fi
     Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 if (-not $installer) { throw "No x64 NSIS installer found in $bundleDir" }
 Write-Output 'Installing the new machine-wide candidate; setup must migrate the old HKCU install with /UPDATE.'
-$install = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
-if ($install.ExitCode -ne 0) { throw "Machine-wide NSIS install failed with exit code $($install.ExitCode)." }
+Invoke-InstallerProcess -FilePath $installer.FullName -Arguments '/S' -Description 'Install v1.3.1 machine-wide candidate and migrate v1.3.0' -TimeoutSeconds 300
 
 $migratedUserEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::CurrentUser)
 if ($migratedUserEntry) { throw 'The previous HKCU per-user uninstall registration remained after migration.' }
@@ -81,8 +112,7 @@ Write-Output "PASS: HKLM uninstall entry is present in $($machineEntry.View), wi
 
 # No password is configured on the disposable CI runner. Exercise the actual
 # generated machine-wide uninstaller, then verify HKLM registry cleanup.
-$remove = Start-Process -FilePath $uninstallerPath -ArgumentList '/S' -Wait -PassThru
-if ($remove.ExitCode -ne 0) { throw "NSIS uninstall smoke test failed with exit code $($remove.ExitCode)." }
+Invoke-InstallerProcess -FilePath $uninstallerPath -Arguments '/S' -Description 'Run registered v1.3.1 uninstaller' -TimeoutSeconds 300
 if (Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::LocalMachine)) {
     throw 'HKLM uninstall registration was not removed after running the registered uninstaller.'
 }
