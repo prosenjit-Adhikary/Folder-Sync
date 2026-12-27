@@ -69,7 +69,7 @@ The cross-platform branch is adding native Linux and macOS builds without changi
 
 ### Linux distribution and installation
 
-Flatpak is the primary Linux distribution format. It uses the GNOME 48 runtime, so the application does not depend on the host distribution shipping the same GTK/WebKitGTK library versions. It is suitable for Flatpak-enabled distributions such as Ubuntu, Debian, Fedora, Linux Mint, Arch, openSUSE and other compatible desktops.
+Flatpak is the primary Linux distribution format. It uses the GNOME 51 runtime, so the application does not depend on the host distribution shipping the same GTK/WebKitGTK library versions. It is suitable for Flatpak-enabled distributions such as Ubuntu, Debian, Fedora, Linux Mint, Arch, openSUSE and other compatible desktops.
 
 Install Flatpak and enable Flathub using your distribution's official instructions, then install the downloaded bundle:
 
@@ -102,7 +102,7 @@ cd src-tauri && cargo test && cd ..
 npm run tauri -- build --bundles appimage
 ```
 
-The CI workflow additionally installs Flatpak/flatpak-builder, the GNOME 48 runtime and SDK, and builds the `.flatpak` bundle. It does not build `.deb` or `.rpm` packages.
+The CI workflow additionally installs Flatpak/flatpak-builder, the GNOME 51 runtime and SDK, and builds the `.flatpak` bundle. It does not build `.deb` or `.rpm` packages.
 ### macOS build prerequisites
 
 Install Xcode Command Line Tools, Node.js 22 and stable Rust. Then:
