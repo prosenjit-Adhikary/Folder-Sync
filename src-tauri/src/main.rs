@@ -234,6 +234,11 @@ fn get_platform() -> String {
     std::env::consts::OS.to_string()
 }
 
+#[tauri::command]
+fn is_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
+}
+
 fn adaptive_window_size(work_area_width: u32, work_area_height: u32, scale_factor: f64) -> (u32, u32) {
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
@@ -417,6 +422,7 @@ fn main() {
             is_startup_launch,
             is_windows,
             get_platform,
+            is_flatpak,
             hide_startup_window,
             get_startup_enabled,
             set_startup_enabled,
