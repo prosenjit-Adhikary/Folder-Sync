@@ -13,10 +13,10 @@
   ; Registry InstallLocation is normally unquoted. Strip quotes only when
   ; the stored value is actually quoted; never truncate a plain path.
   StrCpy $R2 $R1 1 0
-  StrCmp $R2 '"'"' 0 fs_user_migration_path_normalized
+  StrCmp $R2 $\" 0 fs_user_migration_path_normalized
   StrCpy $R1 $R1 -1 1
 fs_user_migration_path_normalized:
-  StrCmp $R1 "$LOCALAPPDATA\\${PRODUCTNAME}" 0 fs_user_migration_custom_path
+  StrCmp $R1 "$LOCALAPPDATA\${PRODUCTNAME}" 0 fs_user_migration_custom_path
   IfFileExists "$R1\uninstall.exe" 0 fs_user_migration_invalid
 
   ; Do not remove the old executable while it is still running.
