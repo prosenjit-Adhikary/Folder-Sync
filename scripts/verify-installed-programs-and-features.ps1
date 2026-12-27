@@ -41,6 +41,7 @@ $oldEntry = Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::CurrentUse
 if (-not $oldEntry -or $oldEntry.DisplayName -ne 'Folder Sync' -or $oldEntry.DisplayVersion -ne '1.3.0') {
     throw 'The legacy v1.3.0 per-user uninstall entry was not created as expected.'
 }
+if (-not $oldEntry.UninstallString) { throw 'The legacy per-user uninstall command is missing.' }
 $oldUninstaller = Get-UninstallerPath $oldEntry.UninstallString
 $oldInstallLocation = ([string]$oldEntry.InstallLocation).Trim('"')
 $expectedPerUserLocation = Join-Path $env:LOCALAPPDATA 'Folder Sync'
