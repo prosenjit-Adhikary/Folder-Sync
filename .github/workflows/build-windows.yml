@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - "feature/**"
     paths-ignore:
       - "**/*.md"
   pull_request:
@@ -13,6 +12,12 @@ on:
       - "**/*.md"
   workflow_dispatch:
 
+# Keep only the newest run for each PR/branch. This prevents a stream of
+# commits from leaving obsolete Windows installers consuming runner slots.
+concurrency:
+  group: windows-installer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -20,6 +25,7 @@ jobs:
   windows:
     name: Test and build Windows NSIS installer
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -55,9 +61,10 @@ jobs:
 
       - name: Build Windows installer
         run: npm run tauri -- build --bundles nsis
-      - name: Smoke-test actual Programs and Features registration and uninstaller
-        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-installed-programs-and-features.ps1
 
+      - name: Smoke-test actual Programs and Features registration and uninstaller
+        timeout-minutes: 22
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-installed-programs-and-features.ps1
 
       - name: Upload NSIS installer
         uses: actions/upload-artifact@v4
