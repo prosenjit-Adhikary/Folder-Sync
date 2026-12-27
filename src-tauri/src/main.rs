@@ -16,6 +16,7 @@ use sync_engine::{
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 struct AppState {
     auto_running: Arc<AtomicBool>,
@@ -208,13 +209,22 @@ fn hide_startup_window(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn get_startup_enabled() -> bool {
-    win_replace::startup_enabled()
+fn get_startup_enabled(app: tauri::AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
 }
 
 #[tauri::command]
-fn set_startup_enabled(enabled: bool) -> Result<(), String> {
-    win_replace::set_startup(enabled)
+fn set_startup_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        app.autolaunch().enable().map_err(|error| error.to_string())
+    } else {
+        app.autolaunch().disable().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+fn is_windows() -> bool {
+    cfg!(windows)
 }
 
 fn adaptive_window_size(work_area_width: u32, work_area_height: u32, scale_factor: f64) -> (u32, u32) {
@@ -266,6 +276,7 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--startup".to_string()])))
         .manage(AppState {
             auto_running: Arc::clone(&auto_running),
             auto_generation: Arc::clone(&auto_generation),
@@ -380,6 +391,7 @@ fn main() {
             save_config,
             load_config,
             is_startup_launch,
+            is_windows,
             hide_startup_window,
             get_startup_enabled,
             set_startup_enabled,
