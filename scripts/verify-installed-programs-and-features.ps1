@@ -36,7 +36,8 @@ function Invoke-InstallerProcess {
         [Parameter(Mandatory = $true)][string]$Arguments,
         [Parameter(Mandatory = $true)][string]$Description,
         [ValidateRange(1, 1800)][int]$TimeoutSeconds = 300,
-        [string]$InstallerLogPath
+        [string]$InstallerLogPath,
+        [switch]$RunElevated
     )
 
     Write-Output "START: $Description (timeout: $TimeoutSeconds seconds)"
@@ -44,6 +45,68 @@ function Invoke-InstallerProcess {
         $Arguments = "$Arguments /LOG=`"$InstallerLogPath`""
         Write-Output "NSIS diagnostic log: $InstallerLogPath"
     }
+
+    if ($RunElevated) {
+        # GitHub-hosted Windows runners may run administrator accounts with a
+        # filtered token. A direct /S launch can wait forever for an invisible
+        # UAC consent prompt. Run the installer through Task Scheduler with
+        # the same logged-on user and its highest-privilege token instead.
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $taskName = "FolderSync-CI-$([guid]::NewGuid().ToString('N'))"
+        $workingDirectory = Split-Path -Parent $FilePath
+        $action = New-ScheduledTaskAction -Execute $FilePath -Argument $Arguments -WorkingDirectory $workingDirectory
+        $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds $TimeoutSeconds) -MultipleInstances IgnoreNew
+        $registered = $false
+        try {
+            Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+            $registered = $true
+            $startedAt = Get-Date
+            Start-ScheduledTask -TaskName $taskName
+
+            $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+            $launchDeadline = [DateTime]::UtcNow.AddSeconds(30)
+            $completed = $false
+            $exitCode = $null
+            while ([DateTime]::UtcNow -lt $deadline) {
+                $task = Get-ScheduledTask -TaskName $taskName
+                $info = Get-ScheduledTaskInfo -TaskName $taskName
+                if ($info.LastRunTime -ge $startedAt.AddSeconds(-2)) {
+                    if ($task.State -ne 'Running') {
+                        $exitCode = [int]$info.LastTaskResult
+                        $completed = $true
+                        break
+                    }
+                } elseif ([DateTime]::UtcNow -ge $launchDeadline) {
+                    throw "Elevated scheduled task did not start for $Description. The runner may not have an interactive logon session."
+                }
+                Start-Sleep -Milliseconds 500
+            }
+
+            if (-not $completed) {
+                try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+                if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
+                    Write-Warning "Last NSIS installer log lines for ${Description}:"
+                    Get-Content -LiteralPath $InstallerLogPath -Tail 100 | ForEach-Object { Write-Output "NSIS: $_" }
+                }
+                throw "$Description exceeded its $TimeoutSeconds-second elevated execution timeout."
+            }
+            if ($exitCode -ne 0) {
+                if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
+                    Write-Warning "Last NSIS installer log lines for ${Description}:"
+                    Get-Content -LiteralPath $InstallerLogPath -Tail 100 | ForEach-Object { Write-Output "NSIS: $_" }
+                }
+                throw "$Description failed in its elevated scheduled task with result code $exitCode."
+            }
+            Write-Output "PASS: $Description (elevated scheduled task result 0)"
+        } finally {
+            if ($registered) {
+                try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue } catch {}
+            }
+        }
+        return
+    }
+
     $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
@@ -55,11 +118,7 @@ function Invoke-InstallerProcess {
             if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
                 Write-Warning "Last NSIS installer log lines for ${Description}:"
                 Get-Content -LiteralPath $InstallerLogPath -Tail 100 | ForEach-Object { Write-Output "NSIS: $_" }
-            } elseif ($InstallerLogPath) {
-                Write-Warning "NSIS did not create the requested log; this can indicate that execution never reached the installer UI/runtime (for example, an elevation prompt)."
             }
-            Write-Warning 'Processes still visible after installer timeout:'
-            Get-Process | Where-Object { $_.ProcessName -match 'Folder|setup|nsis|uninst|consent' } | Select-Object ProcessName, Id, StartTime | Format-Table -AutoSize | Out-String | Write-Output
             throw "$Description timed out."
         }
 
@@ -106,7 +165,7 @@ $installer = Get-ChildItem -LiteralPath $bundleDir -Filter '*_x64-setup.exe' -Fi
 if (-not $installer) { throw "No x64 NSIS installer found in $bundleDir" }
 Write-Output 'Installing the new machine-wide candidate; setup must migrate the old HKCU install with /UPDATE.'
 $migrationLog = Join-Path $env:RUNNER_TEMP 'folder-sync-v1.3.1-migration-nsis.log'
-Invoke-InstallerProcess -FilePath $installer.FullName -Arguments '/S' -Description 'Install v1.3.1 machine-wide candidate and migrate v1.3.0' -TimeoutSeconds 300 -InstallerLogPath $migrationLog
+Invoke-InstallerProcess -FilePath $installer.FullName -Arguments '/S' -Description 'Install v1.3.1 machine-wide candidate and migrate v1.3.0' -TimeoutSeconds 300 -InstallerLogPath $migrationLog -RunElevated
 
 # RunAsUser starts the previous uninstaller asynchronously in the user's
 # session. Give that unelevated process a bounded window to remove its HKCU
@@ -136,7 +195,8 @@ Write-Output "PASS: HKLM uninstall entry is present in $($machineEntry.View), wi
 
 # No password is configured on the disposable CI runner. Exercise the actual
 # generated machine-wide uninstaller, then verify HKLM registry cleanup.
-Invoke-InstallerProcess -FilePath $uninstallerPath -Arguments '/S' -Description 'Run registered v1.3.1 uninstaller' -TimeoutSeconds 300
+$uninstallLog = Join-Path $env:RUNNER_TEMP 'folder-sync-v1.3.1-uninstall-nsis.log'
+Invoke-InstallerProcess -FilePath $uninstallerPath -Arguments '/S' -Description 'Run registered v1.3.1 uninstaller' -TimeoutSeconds 300 -InstallerLogPath $uninstallLog -RunElevated
 if (Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::LocalMachine)) {
     throw 'HKLM uninstall registration was not removed after running the registered uninstaller.'
 }
