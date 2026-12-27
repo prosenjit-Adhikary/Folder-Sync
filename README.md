@@ -103,7 +103,11 @@ npm run tauri -- build --bundles appimage
 ```
 
 The CI workflow additionally installs Flatpak/flatpak-builder, the GNOME 51 runtime and SDK, and builds the `.flatpak` bundle. It does not build `.deb` or `.rpm` packages.
-### macOS build prerequisites
+### ProsenjitOS native package (planned)
+
+Folder Sync will also target a native ProsenjitOS `.pxapp` package. The current Tauri/WebView application cannot be relabelled as a ProsenjitOS executable; a native ABI build/port and the OS package installer/process-launch path are required first. See [ProsenjitOS package integration plan](docs/PROSENJITOS-PXAPP.md). No runnable ProsenjitOS package is currently available.
+
+## macOS build prerequisites
 
 Install Xcode Command Line Tools, Node.js 22 and stable Rust. Then:
 
