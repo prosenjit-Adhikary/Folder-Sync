@@ -35,10 +35,15 @@ function Invoke-InstallerProcess {
         [Parameter(Mandatory = $true)][string]$FilePath,
         [Parameter(Mandatory = $true)][string]$Arguments,
         [Parameter(Mandatory = $true)][string]$Description,
-        [ValidateRange(1, 1800)][int]$TimeoutSeconds = 300
+        [ValidateRange(1, 1800)][int]$TimeoutSeconds = 300,
+        [string]$InstallerLogPath
     )
 
     Write-Output "START: $Description (timeout: $TimeoutSeconds seconds)"
+    if ($InstallerLogPath) {
+        $Arguments = "$Arguments /LOG=`"$InstallerLogPath`""
+        Write-Output "NSIS diagnostic log: $InstallerLogPath"
+    }
     $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
@@ -47,6 +52,14 @@ function Invoke-InstallerProcess {
                 try { $process.Kill() } catch { Write-Warning "Could not terminate process $($process.Id): $_" }
             }
             $process.WaitForExit()
+            if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
+                Write-Warning "Last NSIS installer log lines for $Description:"
+                Get-Content -LiteralPath $InstallerLogPath -Tail 100 | ForEach-Object { Write-Output "NSIS: $_" }
+            } elseif ($InstallerLogPath) {
+                Write-Warning "NSIS did not create the requested log; this can indicate that execution never reached the installer UI/runtime (for example, an elevation prompt)."
+            }
+            Write-Warning 'Processes still visible after installer timeout:'
+            Get-Process | Where-Object { $_.ProcessName -match 'Folder|setup|nsis|uninst|consent' } | Select-Object ProcessName, Id, StartTime | Format-Table -AutoSize | Out-String | Write-Output
             throw "$Description timed out."
         }
 
@@ -92,7 +105,8 @@ $installer = Get-ChildItem -LiteralPath $bundleDir -Filter '*_x64-setup.exe' -Fi
     Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 if (-not $installer) { throw "No x64 NSIS installer found in $bundleDir" }
 Write-Output 'Installing the new machine-wide candidate; setup must migrate the old HKCU install with /UPDATE.'
-Invoke-InstallerProcess -FilePath $installer.FullName -Arguments '/S' -Description 'Install v1.3.1 machine-wide candidate and migrate v1.3.0' -TimeoutSeconds 300
+$migrationLog = Join-Path $env:RUNNER_TEMP 'folder-sync-v1.3.1-migration-nsis.log'
+Invoke-InstallerProcess -FilePath $installer.FullName -Arguments '/S' -Description 'Install v1.3.1 machine-wide candidate and migrate v1.3.0' -TimeoutSeconds 300 -InstallerLogPath $migrationLog
 
 # RunAsUser starts the previous uninstaller asynchronously in the user's
 # session. Give that unelevated process a bounded window to remove its HKCU
