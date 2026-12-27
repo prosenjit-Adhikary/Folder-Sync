@@ -22,19 +22,20 @@ permissions:
 
 jobs:
   linux:
-    name: Linux x64 (AppImage + Debian + RPM)
+    name: Linux x64 (Flatpak + AppImage)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install Tauri Linux system dependencies
+      - name: Install Tauri and Flatpak build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential curl wget file libssl-dev \
             libayatana-appindicator3-dev librsvg2-dev patchelf \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev rpm
+            libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev \
+            flatpak flatpak-builder
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -57,17 +58,32 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
-      - name: Build Linux packages
-        run: npm run tauri -- build --bundles deb,appimage,rpm
+      - name: Build portable Linux AppImage
+        run: npm run tauri -- build --bundles appimage
+
+      - name: Install Flatpak runtime and SDK
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.gnome.Platform//48 org.gnome.Sdk//48
+
+      - name: Build universal Flatpak bundle
+        run: |
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build com.prosenjit.folder-sync.yml
+          flatpak build-bundle flatpak-repo Folder-Sync-Linux-x86_64.flatpak com.prosenjit.folder-sync --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Verify Linux package outputs
+        run: |
+          test -s src-tauri/target/release/bundle/appimage/*.AppImage
+          test -s Folder-Sync-Linux-x86_64.flatpak
+          flatpak-builder --show-manifest com.prosenjit.folder-sync.yml >/dev/null
 
       - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
           name: Folder-Sync-Linux-x64
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/rpm/*.rpm
+            Folder-Sync-Linux-x86_64.flatpak
           if-no-files-found: error
           retention-days: 30
 
