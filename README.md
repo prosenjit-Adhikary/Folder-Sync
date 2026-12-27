@@ -59,7 +59,7 @@ Core functionality also includes manual and scheduled synchronization, local fol
 
 The cross-platform branch is adding native Linux and macOS builds without changing the published Windows release.
 
-- **Linux x86_64:** Debian package (.deb) and AppImage.
+- **Linux x86_64:** Debian package (.deb), RPM package (.rpm) and AppImage.
 - **macOS:** DMG packages for Apple Silicon (arm64) and Intel (x86_64).
 - Settings, profiles, backups, logs, sync history and picture themes use each operating system's per-user application-data directory.
 - Run at sign-in uses the operating system's native autostart mechanism.
