@@ -74,7 +74,7 @@ Flatpak is the primary Linux distribution format. It uses the GNOME 51 runtime, 
 Install Flatpak and enable Flathub using your distribution's official instructions, then install the downloaded bundle:
 
 ```sh
-flatpak install --user ./Folder-Sync-Linux-x86_64.flatpak
+flatpak install --user --bundle ./Folder-Sync-Linux-x86_64.flatpak
 flatpak run com.prosenjit.folder-sync
 ```
 
