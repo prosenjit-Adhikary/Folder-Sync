@@ -42,7 +42,7 @@ function Invoke-InstallerProcess {
     $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            Write-Error "$Description exceeded its $TimeoutSeconds-second timeout; terminating the process."
+            Write-Warning "$Description exceeded its $TimeoutSeconds-second timeout; terminating the process."
             try { $process.Kill($true) } catch {
                 try { $process.Kill() } catch { Write-Warning "Could not terminate process $($process.Id): $_" }
             }
