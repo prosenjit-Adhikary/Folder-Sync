@@ -68,6 +68,7 @@ function Invoke-InstallerProcess {
             $launchDeadline = [DateTime]::UtcNow.AddSeconds(30)
             $completed = $false
             $exitCode = $null
+            $diagnosticsEmitted = $false
             while ([DateTime]::UtcNow -lt $deadline) {
                 $task = Get-ScheduledTask -TaskName $taskName
                 $info = Get-ScheduledTaskInfo -TaskName $taskName
@@ -76,6 +77,30 @@ function Invoke-InstallerProcess {
                         $exitCode = [int]$info.LastTaskResult
                         $completed = $true
                         break
+                    }
+
+                    # Capture the first live snapshot while the installer is
+                    # still running. This distinguishes a task that never
+                    # launches NSIS from a setup/uninstaller child-process
+                    # deadlock without waiting for the full timeout.
+                    if (-not $diagnosticsEmitted -and [DateTime]::UtcNow -ge $startedAt.ToUniversalTime().AddSeconds(30)) {
+                        $diagnosticsEmitted = $true
+                        Write-Warning "Elevated task is still running after 30 seconds: state=$($task.State); lastRun=$($info.LastRunTime); lastTaskResult=$($info.LastTaskResult)"
+                        Write-Output "Task principal: user=$($task.Principal.UserId); logonType=$($task.Principal.LogonType); runLevel=$($task.Principal.RunLevel)"
+                        Write-Output "Task action: executable=$($task.Actions[0].Execute); arguments=$($task.Actions[0].Arguments); workingDirectory=$($task.Actions[0].WorkingDirectory)"
+                        $matchingProcesses = Get-CimInstance Win32_Process |
+                            Where-Object { $_.Name -match 'Folder|setup|uninst|consent' } |
+                            Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine
+                        if ($matchingProcesses) {
+                            $matchingProcesses | Format-List | Out-String | Write-Output
+                        } else {
+                            Write-Warning 'No installer or uninstaller process was visible while the scheduled task remained Running.'
+                        }
+                        if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
+                            Get-Content -LiteralPath $InstallerLogPath -Tail 100 | ForEach-Object { Write-Output "NSIS: $_" }
+                        } else {
+                            Write-Warning 'NSIS log has not been created while the scheduled task remains Running.'
+                        }
                     }
                 } elseif ([DateTime]::UtcNow -ge $launchDeadline) {
                     throw "Elevated scheduled task did not start for $Description. The runner may not have an interactive logon session."
