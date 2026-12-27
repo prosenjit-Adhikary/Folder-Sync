@@ -6,7 +6,20 @@ Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + 
 
 **[Download Folder Sync v1.3.0 — Windows x64 installer](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
 
-v1.3.0 is the latest published feature release. The v1.3.1 compact-interface patch is being prepared; it is not a published download yet. The candidate includes all v1.2.0 sync features plus persistent picture themes with translucent glass foreground panels, a pulsing activity light while a sync run is active, optional password-protected Windows uninstall, adaptive compact window sizing and hardened picture/asset handling.
+v1.3.0 is the latest published feature release. The v1.3.1 Windows stability release is being prepared; it is not a published download yet. The candidate includes all v1.2.0 sync features plus persistent picture themes with translucent glass foreground panels, a pulsing activity light while a sync run is active, optional password-protected Windows uninstall, adaptive compact window sizing and hardened picture/asset handling.
+
+## Release roadmap
+
+Folder Sync releases follow a staged, coordinated platform plan:
+
+1. **v1.3.1 — Windows stability release:** the next release will be Windows-only. Installer migration, installation/uninstallation, application behaviour and Windows CI/acceptance checks must be verified before publishing it.
+2. **v2.0.0 — coordinated cross-platform release:** after v1.3.1 is published, prepare Windows, Linux, macOS (Intel and Apple Silicon) and ProsenjitOS for one coordinated v2.0.0 release. Each platform will have its own implementation and reviewable pull request, while sharing the same application release version.
+   - Windows: continue the supported Windows desktop package.
+   - Linux: provide the supported Linux packages (Flatpak and AppImage).
+   - macOS: provide separate Intel and Apple Silicon packages.
+   - ProsenjitOS: provide native OS integration and a native `.pxapp` package.
+
+A platform is included in v2.0.0 only after its implementation, packaging, platform-specific tests and release checks are complete. Do not publish v2.0.0 for only a subset of the planned platforms. The platform pull requests remain separate so their changes and test results can be audited independently.
 
 ## Release history
 
@@ -19,8 +32,8 @@ Published packages currently run from v1.0.0 through v1.3.0. There is no officia
 Folder Sync uses three-part semantic versions: MAJOR.MINOR.PATCH.
 
 - **1.x.0 — feature release:** increment MINOR when a new user-facing feature or a substantial new capability is added. Example: v1.2.0 → v1.3.0.
-- **1.x.y — bug-fix release:** increment PATCH for bug fixes, stability fixes and small corrections without introducing a new feature set. For example, v1.2.1 and v1.2.2 are patch-only updates on the v1.2 line; patches for v1.3.0 use v1.3.1, v1.3.2 and so on.
-- **2.0.0 — major release:** increment MAJOR only for an intentional major/breaking change, not because a dependency uses version 2.
+- **1.x.y — bug-fix/stability release:** increment PATCH for bug fixes, stability fixes and small corrections without introducing a new feature set. The planned Windows stabilization release is v1.3.1.
+- **2.0.0 — coordinated major platform release:** v2.0.0 marks the planned cross-platform milestone for Windows, Linux, macOS and ProsenjitOS. It is published only when all four platform packages and their release checks are ready. The major version represents this deliberate product/platform milestone; it must not be confused with the Tauri dependency's 2.x version.
 
 Versions must always be compared numerically by their components. For example, v1.9.0 comes before v1.10.0, and v1.10.0 comes before v2.0.0. Never sort versions as plain text.
 
@@ -65,7 +78,7 @@ npm run tauri -- dev
 npm run tauri -- build --bundles nsis
 ```
 
-Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds the Windows x64 NSIS installer.
+Installer output: src-tauri\\target\\release\\bundle\\nsis\\. GitHub Actions builds the Windows x64 NSIS installer.
 
 ## Windows acceptance note
 
@@ -73,4 +86,4 @@ The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperab
 
 ## Operational notes
 
-Backups, profiles and history are stored locally under %LOCALAPPDATA%\FolderSync; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
+Backups, profiles and history are stored locally under %LOCALAPPDATA%\\FolderSync; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
