@@ -64,7 +64,7 @@ jobs:
       - name: Install Flatpak runtime and SDK
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user --noninteractive flathub org.gnome.Platform//48 org.gnome.Sdk//48
+          flatpak install --user --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
 
       - name: Build universal Flatpak bundle
         run: |
