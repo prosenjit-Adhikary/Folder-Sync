@@ -58,15 +58,11 @@ struct StoredBackup{
     sha256:String,
 }
 
-pub fn log_path()->PathBuf{
-    let mut p=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    p.push("FolderSync");p.push("sync_logs.txt");p
+fn app_data_path()->PathBuf{
+    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("FolderSync")
 }
-pub fn config_path()->PathBuf{
-    let mut p=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    p.push("FolderSync");p.push("config.json");p
-}
-fn app_data_path()->PathBuf{std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("FolderSync")}
+pub fn log_path()->PathBuf{app_data_path().join("sync_logs.txt")}
+pub fn config_path()->PathBuf{app_data_path().join("config.json")}
 fn profiles_path()->PathBuf{app_data_path().join("profiles.json")}
 fn backups_path()->PathBuf{app_data_path().join("backups")}
 fn history_path()->PathBuf{app_data_path().join("sync_history.jsonl")}
@@ -408,9 +404,7 @@ fn state_path(src:&Path,dst:&Path)->PathBuf{
     digest.update(pair[0].as_bytes());
     digest.update([0]);
     digest.update(pair[1].as_bytes());
-    let mut path=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    path.push("FolderSync");
-    path.push("state");
+    let path=app_data_path().join("state");
     path.push(format!("{}.json",hex::encode(digest.finalize())));
     path
 }
