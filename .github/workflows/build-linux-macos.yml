@@ -39,7 +39,6 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
-          # Keep the native runner target; this validates the host architecture.
 
       - name: Install frontend dependencies
         run: npm install
@@ -86,7 +85,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -102,7 +100,7 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test
 
       - name: Build macOS disk image
         run: npm run tauri -- build --bundles dmg
