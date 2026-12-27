@@ -87,10 +87,21 @@ function Invoke-InstallerProcess {
                         $diagnosticsEmitted = $true
                         Write-Warning "Elevated task is still running after 30 seconds: state=$($task.State); lastRun=$($info.LastRunTime); lastTaskResult=$($info.LastTaskResult)"
                         Write-Output "Task principal: user=$($task.Principal.UserId); logonType=$($task.Principal.LogonType); runLevel=$($task.Principal.RunLevel)"
+                        $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+                        $currentPrincipal = [Security.Principal.WindowsPrincipal]::new($currentIdentity)
+                        $shellProcess = Get-Process -Name explorer -ErrorAction SilentlyContinue |
+                            Select-Object Id, SessionId, StartTime
+                        Write-Output "Runner security: identity=$($currentIdentity.Name); administratorRole=$($currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)); powershellSessionId=$((Get-Process -Id $PID).SessionId)"
+                        if ($shellProcess) {
+                            Write-Output "Interactive Explorer sessions:"
+                            $shellProcess | Format-Table -AutoSize | Out-String | Write-Output
+                        } else {
+                            Write-Warning 'No Explorer shell process is present on this runner.'
+                        }
                         Write-Output "Task action: executable=$($task.Actions[0].Execute); arguments=$($task.Actions[0].Arguments); workingDirectory=$($task.Actions[0].WorkingDirectory)"
                         $matchingProcesses = Get-CimInstance Win32_Process |
-                            Where-Object { $_.Name -match 'Folder|setup|uninst|consent' } |
-                            Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine
+                            Where-Object { $_.Name -match 'Folder|setup|uninst|consent|credential' } |
+                            Select-Object ProcessId, ParentProcessId, SessionId, Name, ExecutablePath, CommandLine
                         if ($matchingProcesses) {
                             $matchingProcesses | Format-List | Out-String | Write-Output
                         } else {
