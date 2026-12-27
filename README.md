@@ -1,6 +1,6 @@
 # Folder Sync
 
-Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
+Desktop folder synchronization for Windows 10/11, Linux and macOS, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
 
 ## Latest published release — v1.3.0
 
