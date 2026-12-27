@@ -182,8 +182,7 @@ pub fn clear_background_image(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn password_path() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
+    dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("FolderSync")
         .join("uninstall-password.ini")

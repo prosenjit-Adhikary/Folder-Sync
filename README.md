@@ -1,6 +1,6 @@
 # Folder Sync
 
-Windows desktop folder synchronization for Windows 10/11 x64, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
+Desktop folder synchronization for Windows 10/11, Linux and macOS, built with Rust + Tauri v2. Made by Prosenjit Adhikary.
 
 ## Latest published release — v1.3.0
 
@@ -54,6 +54,72 @@ The application version must match in package.json, src-tauri/Cargo.toml, src-ta
 5. **Image and asset hardening** — 12 MiB upload limit, 10,000 px per side / 20 MP limit, full image decode verification and a scoped local asset protocol.
 
 Core functionality also includes manual and scheduled synchronization, local folders and SMB/UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup and persistent activity logs.
+
+## Linux and macOS support (candidate)
+
+The cross-platform branch is adding native Linux and macOS builds without changing the published Windows release.
+
+- **Linux x86_64:** distro-neutral Flatpak bundle (primary) and portable AppImage. No `.deb` or `.rpm` packages are produced.
+- **macOS:** DMG packages for Apple Silicon (arm64) and Intel (x86_64).
+- Settings, profiles, backups, logs, sync history and picture themes use each operating system's per-user application-data directory.
+- Run at sign-in uses the operating system's native autostart mechanism.
+- The Windows-only uninstall-password panel and Windows installer migration are not shown on Linux or macOS.
+- On Linux and macOS, network shares should be mounted by the operating system and selected as ordinary folders. Windows UNC paths such as `\\\\server\\share` are Windows-specific.
+- File synchronization, SHA-256 verification, preview, two-way conflict protection, backups and profiles are shared Rust functionality.
+
+### Linux distribution and installation
+
+Flatpak is the primary Linux distribution format. It uses the GNOME 51 runtime, so the application does not depend on the host distribution shipping the same GTK/WebKitGTK library versions. It is suitable for Flatpak-enabled distributions such as Ubuntu, Debian, Fedora, Linux Mint, Arch, openSUSE and other compatible desktops.
+
+Install Flatpak and enable Flathub using your distribution's official instructions, then install the downloaded bundle:
+
+```sh
+flatpak install --user --bundle ./Folder-Sync-Linux-x86_64.flatpak
+flatpak run com.prosenjit.folder-sync
+```
+
+Folder Sync needs access to arbitrary source and destination folders for background synchronization. The Flatpak therefore requests host filesystem access; review this permission before installing. File selection uses the desktop portal where available.
+
+AppImage is provided as a portable alternative:
+
+```sh
+chmod +x Folder-Sync.AppImage
+./Folder-Sync.AppImage
+```
+
+AppImage is not as isolated as Flatpak and still relies on compatible host desktop libraries. For the broadest distro compatibility, use the Flatpak bundle. Neither format guarantees support for every historical distro release, CPU architecture or unsupported desktop environment.
+
+To build on a supported Linux development host, install the Tauri GTK/WebKitGTK build dependencies:
+
+```sh
+sudo apt-get install build-essential curl wget file libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev patchelf \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev
+npm install
+npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+npm run build
+cd src-tauri && cargo test && cd ..
+npm run tauri -- build --bundles appimage
+```
+
+The CI workflow additionally installs Flatpak/flatpak-builder, the GNOME 51 runtime and SDK, and builds the `.flatpak` bundle. It does not build `.deb` or `.rpm` packages.
+### ProsenjitOS native package (planned)
+
+Folder Sync will also target a native ProsenjitOS `.pxapp` package. The current Tauri/WebView application cannot be relabelled as a ProsenjitOS executable; a native ABI build/port and the OS package installer/process-launch path are required first. See [ProsenjitOS package integration plan](docs/PROSENJITOS-PXAPP.md). No runnable ProsenjitOS package is currently available.
+
+## macOS build prerequisites
+
+Install Xcode Command Line Tools, Node.js 22 and stable Rust. Then:
+
+```sh
+npm install
+npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+npm run build
+cd src-tauri && cargo test && cd ..
+npm run tauri -- build --bundles dmg
+```
+
+macOS distribution is currently unsigned; Gatekeeper may require the user to approve or remove quarantine for a locally built package. Code signing and notarization require an Apple Developer account and are not part of the free CI build.
 
 ## Build on Windows 10/11
 

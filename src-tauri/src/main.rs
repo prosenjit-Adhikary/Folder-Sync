@@ -16,6 +16,7 @@ use sync_engine::{
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 struct AppState {
     auto_running: Arc<AtomicBool>,
@@ -23,6 +24,7 @@ struct AppState {
     auto_control: Arc<Mutex<()>>,
     sync_gate: Arc<Mutex<()>>,
     latest_config: Arc<Mutex<Option<SyncConfig>>>,
+    tray_available: Arc<AtomicBool>,
 }
 
 fn auto_worker_active(running:&AtomicBool,generation:&AtomicU64,worker_generation:u64)->bool{
@@ -201,20 +203,40 @@ fn is_startup_launch() -> bool {
 }
 
 #[tauri::command]
-fn hide_startup_window(app: tauri::AppHandle) {
-    if is_startup_launch() {
+fn hide_startup_window(app: tauri::AppHandle, state: State<'_, AppState>) {
+    // Never leave a startup-launched app invisible when this desktop has no tray.
+    if is_startup_launch() && state.tray_available.load(Ordering::SeqCst) {
         if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
     }
 }
 
 #[tauri::command]
-fn get_startup_enabled() -> bool {
-    win_replace::startup_enabled()
+fn get_startup_enabled(app: tauri::AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
 }
 
 #[tauri::command]
-fn set_startup_enabled(enabled: bool) -> Result<(), String> {
-    win_replace::set_startup(enabled)
+fn set_startup_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        app.autolaunch().enable().map_err(|error| error.to_string())
+    } else {
+        app.autolaunch().disable().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+fn is_windows() -> bool {
+    cfg!(windows)
+}
+
+#[tauri::command]
+fn get_platform() -> String {
+    std::env::consts::OS.to_string()
+}
+
+#[tauri::command]
+fn is_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
 }
 
 fn adaptive_window_size(work_area_width: u32, work_area_height: u32, scale_factor: f64) -> (u32, u32) {
@@ -263,17 +285,21 @@ fn main() {
     let auto_control = Arc::new(Mutex::new(()));
     let sync_gate = Arc::new(Mutex::new(()));
     let latest_config = Arc::new(Mutex::new(None));
+    let tray_available = Arc::new(AtomicBool::new(false));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--startup"])))
         .manage(AppState {
             auto_running: Arc::clone(&auto_running),
             auto_generation: Arc::clone(&auto_generation),
             auto_control: Arc::clone(&auto_control),
             sync_gate: Arc::clone(&sync_gate),
             latest_config: Arc::clone(&latest_config),
+            tray_available: Arc::clone(&tray_available),
         })
         .setup(move |app| {
+            let tray_available = Arc::clone(&tray_available);
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(error) = fit_window_to_work_area(&window) {
                     eprintln!("Could not size Folder Sync for the current display: {error}");
@@ -302,7 +328,7 @@ fn main() {
             let config = Arc::clone(&latest_config);
             let gate = Arc::clone(&sync_gate);
 
-            TrayIconBuilder::new()
+            let tray_result = TrayIconBuilder::new()
                 .icon(tray_image)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -352,12 +378,19 @@ fn main() {
                         }
                     }
                 })
-                .build(app)?;
+                .build(app);
+            match tray_result {
+                Ok(_) => tray_available.store(true, Ordering::SeqCst),
+                Err(error) => {
+                    eprintln!("System tray is unavailable; using the desktop close behavior: {error}");
+                    tray_available.store(false, Ordering::SeqCst);
+                }
+            }
 
             // Fit the window before showing it so low-resolution displays never
             // briefly render an oversized, clipped initial window. Background
             // startup remains hidden until the normal auto-sync launch flow.
-            if !is_startup_launch() {
+            if !is_startup_launch() || !tray_available.load(Ordering::SeqCst) {
                 if let Some(window) = app.get_webview_window("main") {
                     if let Err(error) = window.show() {
                         eprintln!("Could not show Folder Sync window: {error}");
@@ -369,8 +402,15 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let state = window.app_handle().state::<AppState>();
+                if state.tray_available.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    // Without a tray there is no reliable background/reopen
+                    // surface on every desktop, so closing exits cleanly.
+                    window.app_handle().exit(0);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -380,6 +420,9 @@ fn main() {
             save_config,
             load_config,
             is_startup_launch,
+            is_windows,
+            get_platform,
+            is_flatpak,
             hide_startup_window,
             get_startup_enabled,
             set_startup_enabled,

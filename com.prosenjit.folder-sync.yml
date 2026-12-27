@@ -1,0 +1,28 @@
+app-id: com.prosenjit.folder-sync
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: folder-sync
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.portal.Desktop
+modules:
+  - name: folder-sync
+    buildsystem: simple
+    build-commands:
+      - install -D folder-sync /app/bin/folder-sync
+      - install -D com.prosenjit.folder-sync.desktop /app/share/applications/com.prosenjit.folder-sync.desktop
+      - install -D 128x128.png /app/share/icons/hicolor/128x128/apps/com.prosenjit.folder-sync.png
+    sources:
+      - type: file
+        path: src-tauri/target/release/folder-sync
+      - type: file
+        path: packaging/linux/com.prosenjit.folder-sync.desktop
+      - type: file
+        path: src-tauri/icons/128x128.png

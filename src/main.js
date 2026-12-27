@@ -68,6 +68,7 @@ document.addEventListener("click", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") closeInfoPopovers();
 });
+let isWindowsPlatform = true;
 let autoRunning = false;
 let syncing = false;
 
@@ -226,7 +227,7 @@ $("stopAuto").onclick = async () => {
 $("startup").onchange = async event => {
   try {
     await invoke("set_startup_enabled", { enabled: event.target.checked });
-    log(["Windows startup " + (event.target.checked ? "enabled" : "disabled")]);
+    log(["Run at sign-in " + (event.target.checked ? "enabled" : "disabled")]);
   } catch (error) {
     event.target.checked = !event.target.checked; log(["ERROR: " + error]); status("Startup update failed", "warning");
   }
@@ -454,6 +455,23 @@ $("saveUninstallPassword").onclick = async () => {
 
 async function init() {
   try {
+    isWindowsPlatform = await invoke("is_windows");
+    const platformName = await invoke("get_platform");
+    $("platformLabel").textContent = platformName === "macos" ? "macOS · Rust · Tauri" :
+      (platformName === "windows" ? "Windows · Rust · Tauri" : "Linux · Rust · Tauri");
+    if (!isWindowsPlatform) {
+      const uninstallTab = document.querySelector('[data-advanced-tab="uninstall"]');
+      const uninstallPanel = document.querySelector('[data-advanced-panel="uninstall"]');
+      if (uninstallTab) { uninstallTab.hidden = true; uninstallTab.style.display = "none"; }
+      if (uninstallPanel) { uninstallPanel.hidden = true; uninstallPanel.style.display = "none"; }
+      $("appearanceTitle").textContent = "Picture theme";
+    }
+    if (await invoke("is_flatpak")) {
+      const startupSetting = $("startup").closest(".setting");
+      if (startupSetting) { startupSetting.hidden = true; startupSetting.style.display = "none"; }
+    }
+  } catch (error) { log(["Platform detection unavailable: " + error]); }
+  try {
     const saved = await invoke("load_config");
     if (saved) applyConfig(saved);
     else applyConfig({ source: "", destination: "", mode: "one_way" });
@@ -467,8 +485,10 @@ async function init() {
   }
   try { await loadBackgroundImage(); }
   catch (error) { $("backgroundStatus").textContent = "Saved picture unavailable"; log(["THEME WARN: " + error]); }
-  try { await refreshUninstallPasswordStatus(); }
-  catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
+  if (isWindowsPlatform) {
+    try { await refreshUninstallPasswordStatus(); }
+    catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
+  }
   await listen("sync-start", () => status("Syncing files...", "transferring"));
   await listen("sync-update", async event => {
     summary(event.payload, "Automatic sync");

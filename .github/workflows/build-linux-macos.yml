@@ -1,0 +1,135 @@
+name: Build Linux and macOS packages
+
+on:
+  push:
+    branches:
+      - "feature/**"
+      - "fix/**"
+    paths-ignore:
+      - "**/*.md"
+  pull_request:
+    branches: [main, "fix/compact-window-ui-v1.3.1"]
+    paths-ignore:
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux x64 (Flatpak + AppImage)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Tauri and Flatpak build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev \
+            flatpak flatpak-builder
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Generate Linux and macOS application icons
+        run: npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build portable Linux AppImage
+        run: npm run tauri -- build --bundles appimage
+
+      - name: Install Flatpak runtime and SDK
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
+
+      - name: Build universal Flatpak bundle
+        run: |
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build com.prosenjit.folder-sync.yml
+          flatpak build-bundle flatpak-repo Folder-Sync-Linux-x86_64.flatpak com.prosenjit.folder-sync --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Verify Linux package outputs
+        run: |
+          test -s src-tauri/target/release/bundle/appimage/*.AppImage
+          test -s Folder-Sync-Linux-x86_64.flatpak
+          flatpak-builder --show-manifest com.prosenjit.folder-sync.yml >/dev/null
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folder-Sync-Linux-x64
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            Folder-Sync-Linux-x86_64.flatpak
+          if-no-files-found: error
+          retention-days: 30
+
+  macos:
+    name: macOS native build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Generate macOS application icons
+        run: npm run tauri -- icon src-tauri/icon-source.svg --output src-tauri/icons
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build macOS disk image
+        run: npm run tauri -- build --bundles dmg
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folder-Sync-macOS-${{ matrix.architecture }}
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 30

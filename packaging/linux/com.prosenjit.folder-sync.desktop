@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Folder Sync
+Comment=Synchronize folders across your devices
+Exec=folder-sync
+Icon=com.prosenjit.folder-sync
+Terminal=false
+Categories=Utility;FileTransfer;
+StartupNotify=true
