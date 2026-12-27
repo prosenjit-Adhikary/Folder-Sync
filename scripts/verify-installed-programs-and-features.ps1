@@ -14,6 +14,7 @@ function Get-UninstallEntry([Microsoft.Win32.RegistryHive]$hive) {
                         DisplayName = $key.GetValue('DisplayName')
                         DisplayVersion = $key.GetValue('DisplayVersion')
                         UninstallString = $key.GetValue('UninstallString')
+                        InstallLocation = $key.GetValue('InstallLocation')
                         SystemComponent = $key.GetValue('SystemComponent')
                         NoRemove = $key.GetValue('NoRemove')
                     }
