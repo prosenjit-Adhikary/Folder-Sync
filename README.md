@@ -78,7 +78,7 @@ npm run tauri -- dev
 npm run tauri -- build --bundles nsis
 ```
 
-Installer output: src-tauri\\target\\release\\bundle\\nsis\\. GitHub Actions builds the Windows x64 NSIS installer.
+Installer output: src-tauri\target\release\bundle\nsis\. GitHub Actions builds the Windows x64 NSIS installer.
 
 ## Windows acceptance note
 
@@ -86,4 +86,4 @@ The exact v1.3.0 Windows CI build verifies Rust tests, password-hash interoperab
 
 ## Operational notes
 
-Backups, profiles and history are stored locally under %LOCALAPPDATA%\\FolderSync; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
+Backups, profiles and history are stored locally under %LOCALAPPDATA%\FolderSync; they are not a shared network coordination protocol. Real SMB disconnect/reconnect, forced process termination and reboot recovery must be verified on a Windows PC and SMB server, not inferred from unit tests alone.
