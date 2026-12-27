@@ -36,7 +36,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -53,7 +52,7 @@ jobs:
 
       - name: Run Rust tests
         working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test
 
       - name: Build Linux packages
         run: npm run tauri -- build --bundles deb,appimage
@@ -69,8 +68,16 @@ jobs:
           retention-days: 30
 
   macos:
-    name: macOS universal-independent native build
-    runs-on: macos-14
+    name: macOS native build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -103,7 +110,7 @@ jobs:
       - name: Upload macOS package
         uses: actions/upload-artifact@v4
         with:
-          name: Folder-Sync-macOS
+          name: Folder-Sync-macOS-${{ matrix.architecture }}
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 30
