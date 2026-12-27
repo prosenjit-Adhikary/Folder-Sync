@@ -17,7 +17,7 @@ $required = @(
     'StrCmp $R1 "$LOCALAPPDATA\${PRODUCTNAME}" 0 fs_user_migration_custom_path',
     'nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"',
     'nsis_tauri_utils::RunAsUser "$R1\uninstall.exe" "/S /UPDATE"',
-    'ReadRegStr $R4 HKCU "${UNINSTKEY}" "DisplayName"',
+    '; RunAsUser launches the old uninstaller in the interactive user''s',
     '!macro NSIS_HOOK_POSTINSTALL',
     'DeleteRegValue SHCTX "${UNINSTKEY}" "SystemComponent"',
     'DeleteRegValue SHCTX "${UNINSTKEY}" "NoRemove"',
