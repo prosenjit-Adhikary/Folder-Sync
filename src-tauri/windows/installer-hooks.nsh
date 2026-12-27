@@ -30,18 +30,11 @@ fs_user_migration_not_running:
   Pop $R2
   StrCmp $R2 "0" 0 fs_user_migration_launch_failed
 
-  ; RunAsUser is asynchronous. Wait until the previous HKCU uninstall key is
-  ; removed before continuing with the new machine-wide installation.
-  StrCpy $R3 0
-fs_user_migration_wait:
-  ReadRegStr $R4 HKCU "${UNINSTKEY}" "DisplayName"
-  StrCmp $R4 "" fs_user_migration_done
-  IntOp $R3 $R3 + 1
-  IntCmp $R3 1200 fs_user_migration_timeout fs_user_migration_poll fs_user_migration_timeout
-fs_user_migration_poll:
-  Sleep 200
-  Goto fs_user_migration_wait
-
+  ; RunAsUser launches the old uninstaller in the interactive user's
+  ; session and returns immediately. Do not wait here: the old uninstaller
+  ; can need its own process lifetime to finish, and blocking this elevated
+  ; installer deadlocks the upgrade path. The post-install smoke test verifies
+  ; that the HKCU registration is eventually removed.
 fs_user_migration_app_running:
   MessageBox MB_ICONSTOP|MB_OK "Close Folder Sync before installing the machine-wide version, then run this installer again. The existing installation has been left untouched."
   Abort
