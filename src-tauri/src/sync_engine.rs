@@ -7,8 +7,14 @@ use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 
 const RESUME_CHUNK_SIZE:usize=8*1024*1024;
 const MAX_SUMMARY_LOG_LINES:usize=1200;
+const MAX_SYNC_LOG_BYTES:u64=4*1024*1024;
+const SYNC_LOG_ROTATIONS:usize=2;
+const MAX_SYNC_HISTORY_BYTES:u64=8*1024*1024;
+const SYNC_HISTORY_ROTATIONS:usize=3;
+const MAX_BACKUP_BYTES:u64=2*1024*1024*1024;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
 static PROFILE_STORE_GATE:std::sync::Mutex<()>=std::sync::Mutex::new(());
+static PERSISTENT_FILE_GATE:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -204,11 +210,8 @@ fn sync_history_csv(content:&str)->String{
 }
 
 pub fn export_sync_history()->Result<String,String>{
-    let content=match fs::read_to_string(history_path()){
-        Ok(value)=>value,
-        Err(error) if error.kind()==io::ErrorKind::NotFound=>String::new(),
-        Err(error)=>return Err(error.to_string()),
-    };
+    let _guard=PERSISTENT_FILE_GATE.lock().map_err(|error|format!("Sync history lock failed: {error}"))?;
+    let content=read_rotated_file_series(&history_path(),SYNC_HISTORY_ROTATIONS).map_err(|error|error.to_string())?;
     let target=app_data_path().join("sync-history.csv");
     let output=sync_history_csv(&content);
     fs::create_dir_all(app_data_path()).map_err(|e|e.to_string())?;
@@ -342,14 +345,73 @@ fn prune_backup_store(root:&Path){
         }
     }
     entries.sort_by(|left,right|right.0.cmp(&left.0));
-    for (_,manifest_path,backup_path) in entries.into_iter().skip(MAX_BACKUP_ENTRIES){
+    let mut total_bytes=entries.iter().map(|(_,_,backup)|fs::metadata(backup).map(|value|value.len()).unwrap_or(0)).sum::<u64>();
+    let mut retained=entries.len();
+    for (_,manifest_path,backup_path) in entries.into_iter().enumerate().filter_map(|(index,item)|{
+        if index<10{return None;}
+        Some(item)
+    }).collect::<Vec<_>>().into_iter().rev(){
+        if retained<=MAX_BACKUP_ENTRIES&&total_bytes<=MAX_BACKUP_BYTES{break;}
+        let size=fs::metadata(&backup_path).map(|value|value.len()).unwrap_or(0);
         let _=remove_if_exists(&backup_path);
         let _=remove_if_exists(&manifest_path);
+        retained=retained.saturating_sub(1);
+        total_bytes=total_bytes.saturating_sub(size);
     }
 }
 
+fn rotated_path(path:&Path,generation:usize)->PathBuf{
+    let name=path.file_name().map(|value|value.to_string_lossy().into_owned()).unwrap_or_else(||"sync-data".into());
+    path.with_file_name(format!("{name}.{generation}"))
+}
+
+fn rotate_file_if_needed(path:&Path,max_bytes:u64,rotations:usize)->io::Result<()>{
+    let metadata=match fs::symlink_metadata(path){
+        Ok(value)=>value,Err(error) if error.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(error)=>return Err(error)
+    };
+    if metadata.file_type().is_symlink()||!metadata.is_file(){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"Refusing to rotate a non-regular sync log"));
+    }
+    if metadata.len()<max_bytes{return Ok(());}
+    for generation in (1..=rotations).rev(){
+        let source=if generation==1{path.to_path_buf()}else{rotated_path(path,generation-1)};
+        let target=rotated_path(path,generation);
+        match fs::remove_file(&target){
+            Ok(())=>{},Err(error) if error.kind()==io::ErrorKind::NotFound=>{},Err(error)=>return Err(error)
+        }
+        match fs::symlink_metadata(&source){
+            Ok(source_metadata) if source_metadata.file_type().is_symlink()||!source_metadata.is_file()=>{
+                return Err(io::Error::new(io::ErrorKind::InvalidInput,"Refusing to move a non-regular sync log rotation"));
+            }
+            Ok(_)=>fs::rename(&source,&target)?,
+            Err(error) if error.kind()==io::ErrorKind::NotFound=>{},
+            Err(error)=>return Err(error)
+        }
+    }
+    Ok(())
+}
+
+fn read_rotated_file_series(path:&Path,rotations:usize)->io::Result<String>{
+    let mut content=String::new();
+    for generation in (1..=rotations).rev(){
+        match fs::read_to_string(rotated_path(path,generation)){
+            Ok(value)=>content.push_str(&value),
+            Err(error) if error.kind()==io::ErrorKind::NotFound=>{},
+            Err(error)=>return Err(error)
+        }
+    }
+    match fs::read_to_string(path){
+        Ok(value)=>content.push_str(&value),
+        Err(error) if error.kind()==io::ErrorKind::NotFound=>{},
+        Err(error)=>return Err(error)
+    }
+    Ok(content)
+}
+
 fn append_sync_report(config:&SyncConfig,summary:&SyncSummary)->io::Result<()>{
+    let _guard=PERSISTENT_FILE_GATE.lock().map_err(|error|io::Error::new(io::ErrorKind::Other,format!("Sync history lock failed: {error}")))?;
     let path=history_path();if let Some(parent)=path.parent(){fs::create_dir_all(parent)?;}
+    rotate_file_if_needed(&path,MAX_SYNC_HISTORY_BYTES,SYNC_HISTORY_ROTATIONS)?;
     let value=serde_json::json!({
         "timestamp":Local::now().to_rfc3339(),"profile":config.profile_name,
         "mode":match config.mode{SyncMode::OneWay=>"one_way",SyncMode::TwoWay=>"two_way"},
@@ -371,6 +433,8 @@ fn log(p:&Path,s:&mut SyncSummary,msg:impl AsRef<str>){
     let line=format!("[{}] {}",Local::now().format("%Y-%m-%d %H:%M:%S"),msg.as_ref());
     push_summary_log(s,line.clone(),p);
     if let Some(parent)=p.parent(){let _=fs::create_dir_all(parent);}
+    let Ok(_guard)=PERSISTENT_FILE_GATE.lock() else{return;};
+    if rotate_file_if_needed(p,MAX_SYNC_LOG_BYTES,SYNC_LOG_ROTATIONS).is_err(){return;}
     if let Ok(mut f)=OpenOptions::new().create(true).append(true).open(p){let _=writeln!(f,"{line}");}
 }
 fn absolute_lexical(p:&Path)->io::Result<PathBuf>{
@@ -1284,6 +1348,30 @@ mod tests{
             log(&path,&mut disk_summary,format!("persisted {index}"));
         }
         assert_eq!(fs::read_to_string(path).unwrap().lines().count(),10);
+    }
+
+    #[test]fn persistent_log_rotation_keeps_only_the_configured_recent_generations(){
+        let t=Temp::new();let path=t.0.join("sync_logs.txt");
+        fs::write(&path,b"active-data").unwrap();
+        fs::write(rotated_path(&path,1),b"previous-data").unwrap();
+        fs::write(rotated_path(&path,2),b"oldest-data").unwrap();
+        rotate_file_if_needed(&path,4,2).unwrap();
+        assert_eq!(fs::read(&path).unwrap_err().kind(),io::ErrorKind::NotFound);
+        assert_eq!(fs::read(rotated_path(&path,1)).unwrap(),b"active-data");
+        assert_eq!(fs::read(rotated_path(&path,2)).unwrap(),b"previous-data");
+        assert!(!rotated_path(&path,3).exists());
+    }
+
+    #[test]fn history_export_reads_rotated_segments_oldest_to_newest(){
+        let t=Temp::new();let path=t.0.join("history.jsonl");
+        fs::write(rotated_path(&path,3),"{\\"timestamp\\":\\"oldest\\"}\\n").unwrap();
+        fs::write(rotated_path(&path,2),"{\\"timestamp\\":\\"middle\\"}\\n").unwrap();
+        fs::write(rotated_path(&path,1),"{\\"timestamp\\":\\"newer\\"}\\n").unwrap();
+        fs::write(&path,"{\\"timestamp\\":\\"latest\\"}\\n").unwrap();
+        let merged=read_rotated_file_series(&path,3).unwrap();
+        assert!(merged.find("oldest").unwrap()<merged.find("middle").unwrap());
+        assert!(merged.find("middle").unwrap()<merged.find("newer").unwrap());
+        assert!(merged.find("newer").unwrap()<merged.find("latest").unwrap());
     }
 
     #[test]fn missing_sync_history_exports_a_header_only_csv(){
