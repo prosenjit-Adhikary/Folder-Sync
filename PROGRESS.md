@@ -81,3 +81,21 @@ The uninstall password is a local-user confirmation barrier, not tamper-proof ag
 - Photo Theme rendering follow-up: selected image is moved to a dedicated viewport backdrop and the foreground panels/controls use stronger translucent glass surfaces; real-PC visual confirmation remains outstanding.
 - Control Panel follow-up: switched the candidate to machine-wide `perMachine` installation (HKLM), added migration of the old current-user installation, and added a CI smoke test that actually installs the generated EXE, checks the HKLM Programs and Features entry/Remove metadata, runs its uninstaller, and checks registry cleanup. Exact-head Windows CI and real-PC Control Panel validation are pending.
 
+## v1.3.1 Windows stability fixes — added 2026-12-28
+
+- Scope: Windows 10/11 x64 only. PR #4 (Linux/macOS/ProsenjitOS work) remains separate and untouched.
+- Nested exclusion rules now check every relative path component; added nested `node_modules` and wildcard tests.
+- Two-way sync retains excluded path history so temporarily excluded paths do not lose their deletion baseline; added a deletion/resurrection regression test.
+- Windows two-way file identities are case-insensitive; case-only conflicts are routed through the configured conflict policy. A Windows-only test verifies neither copy is overwritten under Manual policy. Ambiguous case-colliding legacy history is rejected safely.
+- Manual sync, preview and restore commands use `spawn_blocking`; app is single-instance on Windows.
+- Settings/profile load/save, preview, restore and manual sync are serialized against auto-sync and other active sync work. UI controls are disabled while any run is active.
+- Activity guidance explains conflict-policy resolution and missing-side deletion protection. One-way restore displays a clear warning that Source remains authoritative and may replace a restored Destination file on a later run.
+- Retry backups reuse an existing verified backup for the same path and exact content. Backup pruning retains at most 200 entries and normally at most 2 GiB, with the 10 newest protected.
+- Sync logs rotate at 4 MiB (two archived generations); sync history rotates at 8 MiB (three archived generations); CSV export reads all retained generations oldest-first.
+- Manual Windows uninstall removes the actual HKCU Run value `FolderSync`; update-mode migration preserves it. The Windows install smoke test seeds, verifies migration of, and verifies removal of this startup entry.
+- Windows CI smoke-test launcher now runs setup directly when the CI process is already elevated, rather than needlessly starting a second scheduled task. The prior PR #3 run #186 timed out in the scheduled-task launch path; the latest exact-head workflow is Run #200.
+- Latest candidate commit at the time of this note: `c94d656e89a7bf8d4050b7a9e10a47172d09a17f` (README docs commit; later commits may supersede it).
+- Current exact-head Windows workflow Run #200: `https://github.com/prosenjit-Adhikary/Folder-Sync/actions/runs/52260648596` — in progress when this note was written. No result is claimed until GitHub reports its final conclusion.
+- The v1.3.0 release/tag/installer is unchanged. Do not merge PR #3 or publish v1.3.1 until exact-head Windows CI and real-PC Windows 10/11 acceptance both pass. The one-way restore warning is intentional because one-way sync treats Source as authoritative; it is not a persistent destination override.
+- Lockfiles: neither `package-lock.json` nor `Cargo.lock` exists in the repository at this check. They must be generated and committed from a reproducible Windows/Node + Rust toolchain run before calling the release fully reproducible; do not fabricate lockfile content.
+
