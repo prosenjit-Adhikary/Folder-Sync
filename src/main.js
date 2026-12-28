@@ -130,12 +130,19 @@ function updateModeUi() {
   $("sha256").title = twoWay ? "SHA-256 is required for two-way change and conflict detection." : "";
 }
 function buttons() {
-  $("startAuto").disabled = autoRunning;
+  const configLocked = autoRunning || syncing;
+  $("startAuto").disabled = configLocked;
   $("stopAuto").disabled = !autoRunning;
-  $("syncNow").disabled = syncing;
-  $("previewPlan").disabled = syncing;
-  for (const id of ["source", "destination", "browseSource", "browseDestination", "mode"]) $(id).disabled = autoRunning;
-  $("interval").disabled = autoRunning;
+  $("syncNow").disabled = syncing || autoRunning;
+  $("previewPlan").disabled = syncing || autoRunning;
+  for (const id of [
+    "source", "destination", "browseSource", "browseDestination", "mode",
+    "interval", "saveConfig", "saveProfile", "loadProfile", "profileName",
+    "profileSelect", "deleteProfile"
+  ]) {
+    const element = $(id);
+    if (element) element.disabled = configLocked;
+  }
 }
 function summary(result, label) {
   $("copied").textContent = result.copied || 0;
@@ -147,6 +154,12 @@ function summary(result, label) {
   $("caption").textContent = label + " · " + (result.copied || 0) + " copied · " +
     (result.skipped || 0) + " skipped · " + (result.errors || 0) + " errors" + extra;
   log(result.logs);
+  if (result.conflicts) {
+    log(["Resolution: open Advanced → Transfer, choose Keep source, Keep destination or Keep both under Conflict policy, then run Two-way sync again. Manual mode deliberately leaves both versions untouched."]);
+  }
+  if (result.protected) {
+    log(["Recovery: a missing-side file was protected rather than recreated or deleted. Restore the missing copy from a saved backup or recover it manually; conflict policy does not override deletion protection."]);
+  }
   status((result.errors || 0) ? "Completed with errors" :
     (autoRunning ? "Auto-sync running" : (label === "Sync preview" ? "Preview ready" : "Up to date")),
     (result.errors || 0) ? "warning" : (autoRunning ? "running" : "good"));
@@ -262,7 +275,10 @@ $("refreshBackups").onclick = async () => {
 $("restoreBackup").onclick = async () => {
   const id = $("backupSelect").value;
   if (!id) return;
-  if (!confirm("Restore this saved version over the current file? The current file will first be backed up.")) return;
+  const oneWayWarning = $("mode").value === "one_way"
+    ? "\n\nOne-way mode treats Source as authoritative. If this backup belongs to a Destination file, the next sync may replace the restored content with the current Source copy."
+    : "";
+  if (!confirm("Restore this saved version over the current file? The current file will first be backed up." + oneWayWarning)) return;
   try {
     log([await invoke("restore_backup", { id })]);
     await loadBackups(""); status("Backup restored", "good");
