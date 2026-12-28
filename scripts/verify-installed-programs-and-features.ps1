@@ -47,11 +47,12 @@ function Invoke-InstallerProcess {
     }
 
     if ($RunElevated) {
-        # GitHub-hosted Windows runners may run administrator accounts with a
-        # filtered token. A direct /S launch can wait forever for an invisible
-        # UAC consent prompt. Run the installer through Task Scheduler with
-        # the same logged-on user and its highest-privilege token instead.
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $currentPrincipal = [Security.Principal.WindowsPrincipal]::new($identity)
+        if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        # On a non-elevated runner, use an interactive highest-privilege task.
+        # An already-elevated CI process must launch NSIS directly: a nested
+        # scheduled task can inherit session/desktop state that blocks setup.
         $taskName = "FolderSync-CI-$([guid]::NewGuid().ToString('N'))"
         $workingDirectory = Split-Path -Parent $FilePath
         $action = New-ScheduledTaskAction -Execute $FilePath -Argument $Arguments -WorkingDirectory $workingDirectory
@@ -141,6 +142,8 @@ function Invoke-InstallerProcess {
             }
         }
         return
+        }
+        Write-Output 'The current CI process is already elevated; launching the installer directly.'
     }
 
     $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
@@ -188,6 +191,14 @@ $expectedPerUserLocation = Join-Path $env:LOCALAPPDATA 'Folder Sync'
 if ($oldInstallLocation -ne $expectedPerUserLocation) { throw "Unexpected legacy install location: $oldInstallLocation" }
 if (-not (Test-Path -LiteralPath $oldUninstaller -PathType Leaf)) { throw "Legacy uninstaller missing: $oldUninstaller" }
 
+# Seed the real startup value to verify that the migration rewrites it to the
+# machine-wide executable and that a later manual uninstall removes it.
+$runKeyPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+New-Item -Path $runKeyPath -Force | Out-Null
+$legacyExecutable = Join-Path $oldInstallLocation 'Folder Sync.exe'
+$legacyStartup = '"' + $legacyExecutable + '" --startup'
+New-ItemProperty -Path $runKeyPath -Name 'FolderSync' -Value $legacyStartup -PropertyType String -Force | Out-Null
+
 # A sentinel stands in for settings/password state that must survive the
 # old uninstaller's /UPDATE path.
 $userData = Join-Path $env:LOCALAPPDATA 'FolderSync'
@@ -229,14 +240,27 @@ $uninstallerPath = Get-UninstallerPath $machineEntry.UninstallString
 if (-not (Test-Path -LiteralPath $uninstallerPath -PathType Leaf)) { throw "Registered uninstaller does not exist: $uninstallerPath" }
 Write-Output "PASS: HKLM uninstall entry is present in $($machineEntry.View), with an enabled Remove action and valid uninstaller."
 
+$machineInstallLocation = ([string]$machineEntry.InstallLocation).Trim('"')
+$machineExecutable = Join-Path $machineInstallLocation 'Folder Sync.exe'
+$expectedStartup = '"' + $machineExecutable + '" --startup'
+$startupAfterMigration = Get-ItemProperty -Path $runKeyPath -Name 'FolderSync' -ErrorAction SilentlyContinue
+if (-not $startupAfterMigration -or $startupAfterMigration.FolderSync -ne $expectedStartup) {
+    throw 'Startup registry value was not migrated to the machine-wide Folder Sync executable.'
+}
+Write-Output 'PASS: existing startup preference now targets the machine-wide executable.'
+
 # No password is configured on the disposable CI runner. Exercise the actual
-# generated machine-wide uninstaller, then verify HKLM registry cleanup.
+# generated machine-wide uninstaller, then verify HKLM and startup cleanup.
 $uninstallLog = Join-Path $env:RUNNER_TEMP 'folder-sync-v1.3.1-uninstall-nsis.log'
 Invoke-InstallerProcess -FilePath $uninstallerPath -Arguments '/S' -Description 'Run registered v1.3.1 uninstaller' -TimeoutSeconds 300 -InstallerLogPath $uninstallLog -RunElevated
 if (Get-UninstallEntry -hive ([Microsoft.Win32.RegistryHive]::LocalMachine)) {
     throw 'HKLM uninstall registration was not removed after running the registered uninstaller.'
 }
-Write-Output 'PASS: actual machine-wide uninstall removed its Programs and Features entry.'
+$startupAfterUninstall = Get-ItemProperty -Path $runKeyPath -Name 'FolderSync' -ErrorAction SilentlyContinue
+if ($startupAfterUninstall) {
+    throw 'Manual uninstall left the FolderSync startup registry entry behind.'
+}
+Write-Output 'PASS: actual machine-wide uninstall removed its Programs and Features entry and startup registration.'
 
 Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $userData -Force -ErrorAction SilentlyContinue
