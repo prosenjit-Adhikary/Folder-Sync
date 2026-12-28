@@ -345,18 +345,40 @@ fn prune_backup_store(root:&Path){
         }
     }
     entries.sort_by(|left,right|right.0.cmp(&left.0));
-    let mut total_bytes=entries.iter().map(|(_,_,backup)|fs::metadata(backup).map(|value|value.len()).unwrap_or(0)).sum::<u64>();
+    let mut total_bytes=entries.iter().fold(0u64,|total,(_,_,backup)|{
+        total.saturating_add(fs::metadata(backup).map(|value|value.len()).unwrap_or(0))
+    });
     let mut retained=entries.len();
-    for (_,manifest_path,backup_path) in entries.into_iter().enumerate().filter_map(|(index,item)|{
+    let mut deletions=entries.into_iter().enumerate().filter_map(|(index,item)|{
         if index<10{return None;}
         Some(item)
-    }).collect::<Vec<_>>().into_iter().rev(){
+    }).collect::<Vec<_>>();
+    deletions.reverse();
+    for (_,manifest_path,backup_path) in deletions{
         if retained<=MAX_BACKUP_ENTRIES&&total_bytes<=MAX_BACKUP_BYTES{break;}
         let size=fs::metadata(&backup_path).map(|value|value.len()).unwrap_or(0);
         let _=remove_if_exists(&backup_path);
         let _=remove_if_exists(&manifest_path);
         retained=retained.saturating_sub(1);
         total_bytes=total_bytes.saturating_sub(size);
+    }
+
+    // A power loss can leave a completed .bak file without its JSON manifest.
+    // Keep recent orphan files briefly for diagnosis, then remove only stale
+    // unreferenced backups so they cannot accumulate forever.
+    if let Ok(items)=fs::read_dir(root){
+        for item in items.flatten(){
+            let backup_path=item.path();
+            if backup_path.extension().and_then(|value|value.to_str())!=Some("bak"){continue;}
+            let Some(name)=backup_path.file_name().and_then(|value|value.to_str()) else{continue;};
+            if referenced.contains(name){continue;}
+            let stale=item.metadata().ok()
+                .and_then(|metadata|metadata.modified().ok())
+                .and_then(|modified|std::time::SystemTime::now().duration_since(modified).ok())
+                .map(|age|age>Duration::from_secs(24*60*60))
+                .unwrap_or(false);
+            if stale{let _=remove_if_exists(&backup_path);}
+        }
     }
 }
 
@@ -1406,6 +1428,34 @@ mod tests{
         assert!(validate_backup_file(&legacy,&backup,false).is_ok());
         fs::write(&backup,b"short").unwrap();
         assert!(validate_backup_file(&legacy,&backup,false).is_err());
+    }
+
+    #[test]fn backup_store_prunes_oldest_entries_and_keeps_the_ten_newest(){
+        let t=Temp::new();
+        let root=t.0.join("backups");
+        fs::create_dir_all(&root).unwrap();
+        for index in 0..(MAX_BACKUP_ENTRIES+5){
+            let id=format!("{index:04}");
+            let backup_file=format!("{id}.bak");
+            fs::write(root.join(&backup_file),format!("backup {index}")).unwrap();
+            let stored=StoredBackup{
+                entry:BackupEntry{
+                    id:id.clone(),
+                    original_path:format!("C:/source/{id}.txt"),
+                    created_at:format!("2026-12-28T00:{:02}:00+05:30",index%60),
+                    size:format!("backup {index}").len() as u64
+                },
+                backup_file,
+                sha256:String::new()
+            };
+            fs::write(root.join(format!("{id}.json")),serde_json::to_vec(&stored).unwrap()).unwrap();
+        }
+        prune_backup_store(&root);
+        let count=fs::read_dir(&root).unwrap().filter_map(Result::ok)
+            .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json")).count();
+        assert_eq!(count,MAX_BACKUP_ENTRIES);
+        assert!(!root.join("0000.json").exists());
+        assert!(root.join(format!("{:04}.json",MAX_BACKUP_ENTRIES+4)).exists());
     }
 
     #[test]fn backup_retries_reuse_the_same_verified_backup(){
