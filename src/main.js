@@ -137,8 +137,10 @@ function buttons() {
   $("previewPlan").disabled = syncing || autoRunning;
   for (const id of [
     "source", "destination", "browseSource", "browseDestination", "mode",
-    "interval", "saveConfig", "saveProfile", "loadProfile", "profileName",
-    "profileSelect", "deleteProfile"
+    "sha256", "interval", "conflictPolicy", "exclusions", "retryAttempts",
+    "retryDelay", "bandwidthLimit", "versionBackup", "deleteProtection",
+    "saveConfig", "saveProfile", "loadProfile", "profileName", "profileSelect",
+    "deleteProfile", "restoreBackup"
   ]) {
     const element = $(id);
     if (element) element.disabled = configLocked;
