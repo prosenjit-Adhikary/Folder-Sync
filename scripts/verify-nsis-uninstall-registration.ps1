@@ -25,7 +25,8 @@ $required = @(
     '!macro NSIS_HOOK_PREUNINSTALL',
     'nsExec::Exec',
     'fs_uninstall_password_blocked:',
-    '!macro NSIS_HOOK_POSTUNINSTALL'
+    '!macro NSIS_HOOK_POSTUNINSTALL',
+    'DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "FolderSync"'
 )
 foreach ($item in $required) {
     if (-not $hook.Contains($item)) { throw "NSIS installer verification failed. Missing: $item" }
@@ -45,4 +46,8 @@ if ($hook -match '(?im)^\s*ExecWait\s+.*powershell') {
 if ($hook -match '(?im)^\s*WriteReg(?:Str|DWORD)\s+.*"QuietUninstallString"') {
     throw 'Do not register a silent uninstaller that can bypass the interactive password gate.'
 }
-Write-Output 'PASS: machine-wide Programs and Features registration, safe unelevated legacy migration, hidden verifier and interactive password protection are configured.'
+$postUninstall = $hook.Substring($hook.IndexOf('!macro NSIS_HOOK_POSTUNINSTALL'))
+if ($postUninstall -notmatch '(?s)\$\{If\} \$UpdateMode <> 1.*?DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "FolderSync"') {
+    throw 'Manual uninstall must remove the FolderSync startup value without removing it during update mode.'
+}
+Write-Output 'PASS: machine-wide Programs and Features registration, safe unelevated legacy migration, hidden verifier startup cleanup, and interactive password protection are configured.'
