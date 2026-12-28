@@ -66,6 +66,21 @@ The application version must match in package.json, src-tauri/Cargo.toml, src-ta
 4. **Fixed window** — maximize disabled so the background image remains aligned with the native app window.
 5. **Image and asset hardening** — 12 MiB upload limit, 10,000 px per side / 20 MP limit, full image decode verification and a scoped local asset protocol.
 
+## v1.3.1 — Windows stability candidate (not yet published)
+
+This is a Windows 10/11 x64 release candidate. Linux, macOS and ProsenjitOS packages are not part of v1.3.1.
+
+- **Exclusions:** wildcard rules are checked against every relative path component, including nested folders such as `project/node_modules/package/file.js`.
+- **Two-way history:** excluded paths retain their previous SHA-256 baseline. A path temporarily hidden by an exclusion therefore does not lose its deletion/change history when the rule is removed.
+- **Windows path identity:** two-way keys are case-insensitive on Windows. Case-only names such as `Report.txt` and `report.txt` enter the configured conflict policy rather than silently being treated as independent files. Ambiguous legacy history is rejected instead of guessed.
+- **Responsive operation:** manual sync, preview and backup restore run in blocking workers, leaving the Tauri UI thread available. One application instance is allowed.
+- **Configuration safety:** settings and profiles cannot be loaded/saved while auto-sync or another sync operation is active. The interface disables those controls while work is running.
+- **Conflict recovery:** the Activity view explains how to apply Keep Source, Keep Destination or Keep Both and why missing-side files are protected. One-way restore warns that Source remains authoritative and can overwrite a restored Destination file at the next sync.
+- **Bounded local storage:** backups retain at most 200 entries and normally at most 2 GiB, while preserving at least the 10 newest versions; the newest 10 can exceed 2 GiB when those files alone are larger. The active sync log rotates at 4 MiB with two archived generations. JSONL history rotates at 8 MiB with three archived generations, and CSV export includes the retained history segments.
+- **Windows uninstall:** manual uninstall removes the `FolderSync` startup Run value. Update mode keeps it intact.
+
+The candidate still needs an exact-head Windows CI pass, including installation/migration and real uninstaller smoke tests. CI cannot replace the final interactive acceptance checks on a Windows 10/11 PC. No v1.3.1 tag or public installer is available until those checks pass.
+
 Core functionality also includes manual and scheduled synchronization, local folders and SMB/UNC paths, SHA-256 verification, system tray, close-to-tray, optional Windows sign-in startup and persistent activity logs.
 
 ## Build on Windows 10/11
