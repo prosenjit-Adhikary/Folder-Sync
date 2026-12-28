@@ -330,6 +330,7 @@ fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
 fn prune_backup_store(root:&Path){
     let Ok(items)=fs::read_dir(root) else{return;};
     let mut entries=Vec::<(String,PathBuf,PathBuf)>::new();
+    let mut referenced=BTreeSet::<String>::new();
     for item in items.flatten(){
         let manifest_path=item.path();
         if manifest_path.extension().and_then(|value|value.to_str())!=Some("json"){continue;}
@@ -341,6 +342,7 @@ fn prune_backup_store(root:&Path){
         {continue;}
         let backup_path=root.join(backup_name);
         if backup_path.is_file(){
+            referenced.insert(stored.backup_file);
             entries.push((stored.entry.created_at,manifest_path,backup_path));
         }
     }
@@ -1442,7 +1444,7 @@ mod tests{
                 entry:BackupEntry{
                     id:id.clone(),
                     original_path:format!("C:/source/{id}.txt"),
-                    created_at:format!("2026-12-28T00:{:02}:00+05:30",index%60),
+                    created_at:format!("2026-12-28T00:{:02}:{:02}+05:30",index/60,index%60),
                     size:format!("backup {index}").len() as u64
                 },
                 backup_file,
