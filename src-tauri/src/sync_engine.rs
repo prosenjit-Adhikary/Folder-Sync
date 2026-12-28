@@ -1364,15 +1364,16 @@ mod tests{
 
     #[test]fn history_export_reads_rotated_segments_oldest_to_newest(){
         let t=Temp::new();let path=t.0.join("history.jsonl");
-        fs::write(rotated_path(&path,3),"{\\"timestamp\\":\\"oldest\\"}\\n").unwrap();
-        fs::write(rotated_path(&path,2),"{\\"timestamp\\":\\"middle\\"}\\n").unwrap();
-        fs::write(rotated_path(&path,1),"{\\"timestamp\\":\\"newer\\"}\\n").unwrap();
-        fs::write(&path,"{\\"timestamp\\":\\"latest\\"}\\n").unwrap();
+        fs::write(rotated_path(&path,3),"{\"timestamp\":\"oldest\"}\n").unwrap();
+        fs::write(rotated_path(&path,2),"{\"timestamp\":\"middle\"}\n").unwrap();
+        fs::write(rotated_path(&path,1),"{\"timestamp\":\"newer\"}\n").unwrap();
+        fs::write(&path,"{\"timestamp\":\"latest\"}\n").unwrap();
         let merged=read_rotated_file_series(&path,3).unwrap();
         assert!(merged.find("oldest").unwrap()<merged.find("middle").unwrap());
         assert!(merged.find("middle").unwrap()<merged.find("newer").unwrap());
         assert!(merged.find("newer").unwrap()<merged.find("latest").unwrap());
     }
+
 
     #[test]fn missing_sync_history_exports_a_header_only_csv(){
         assert_eq!(
