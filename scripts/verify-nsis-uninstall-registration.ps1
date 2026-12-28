@@ -26,7 +26,7 @@ $required = @(
     'nsExec::Exec',
     'fs_uninstall_password_blocked:',
     '!macro NSIS_HOOK_POSTUNINSTALL',
-    'DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "FolderSync"'
+    'DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "FolderSync"'
 )
 foreach ($item in $required) {
     if (-not $hook.Contains($item)) { throw "NSIS installer verification failed. Missing: $item" }
