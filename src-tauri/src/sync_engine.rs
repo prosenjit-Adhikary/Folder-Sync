@@ -316,7 +316,7 @@ fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
     let entry=BackupEntry{id:id.clone(),original_path:destination.to_string_lossy().to_string(),created_at:Local::now().to_rfc3339(),size:metadata.len()};
     let stored=StoredBackup{entry,backup_file,sha256};
     let record_tmp=root.join(format!(".{id}.json.tmp"));
-    let result=(||{
+    let result:io::Result<()>=(||{
         fs::write(&record_tmp,serde_json::to_vec(&stored).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;
         fs::rename(&record_tmp,root.join(format!("{id}.json")))?;
         Ok(())
@@ -920,7 +920,7 @@ fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enable
 }
 
 fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String],case_insensitive:bool)->(BTreeMap<String,PathBuf>,bool){
-    let mut files=BTreeMap::new();
+    let mut files=BTreeMap::<String,PathBuf>::new();
     let mut complete=true;
     for item in WalkDir::new(root).follow_links(false){
         let entry=match item{
