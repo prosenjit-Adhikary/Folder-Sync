@@ -1497,6 +1497,30 @@ mod tests{
     fn two_way_cfg(a:&Path,b:&Path)->SyncConfig{
         SyncConfig{mode:SyncMode::TwoWay,source:a.to_string_lossy().into(),destination:b.to_string_lossy().into(),use_sha256:true,interval_secs:60,profile_name:"Default".into(),conflict_policy:ConflictPolicy::Manual,exclusions:Vec::new(),network_retries:6,retry_delay_secs:5,max_bandwidth_kbps:0,delete_protection:true,version_backup:true}
     }
+    #[cfg(windows)]
+    #[test]fn two_way_new_files_preserve_the_originating_filename_case(){
+        let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");
+        fs::create_dir_all(a.join("SourceFolder")).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("SourceFolder").join("MixedCase.TXT"),b"from source").unwrap();
+        let first=run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
+        assert_eq!(first.errors,0);
+        let copied_dir=fs::read_dir(&b).unwrap().filter_map(Result::ok)
+            .find(|entry|entry.file_type().map(|kind|kind.is_dir()).unwrap_or(false)).unwrap();
+        assert_eq!(copied_dir.file_name().to_string_lossy(),"SourceFolder");
+        let copied_file=fs::read_dir(copied_dir.path()).unwrap().next().unwrap().unwrap();
+        assert_eq!(copied_file.file_name().to_string_lossy(),"MixedCase.TXT");
+
+        fs::create_dir_all(b.join("DestinationFolder")).unwrap();
+        fs::write(b.join("DestinationFolder").join("AnotherCase.TxT"),b"from destination").unwrap();
+        let second=run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
+        assert_eq!(second.errors,0);
+        let source_dir=fs::read_dir(&a).unwrap().filter_map(Result::ok)
+            .find(|entry|entry.file_name().to_string_lossy()=="DestinationFolder").unwrap();
+        let source_file=fs::read_dir(source_dir.path()).unwrap().next().unwrap().unwrap();
+        assert_eq!(source_file.file_name().to_string_lossy(),"AnotherCase.TxT");
+    }
+
     #[test]fn two_way_copies_new_files_and_updates_from_either_side(){
         let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");
         fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
