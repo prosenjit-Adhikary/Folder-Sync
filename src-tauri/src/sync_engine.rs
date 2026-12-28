@@ -237,12 +237,44 @@ pub fn save_config(c:&SyncConfig)->Result<(),String>{
     if result.is_err(){let _=remove_if_exists(&tmp);}
     result.map_err(|e|e.to_string())
 }
+const MAX_BACKUP_ENTRIES:usize=200;
+
 fn backup_existing_file(destination:&Path)->io::Result<()>{
+    backup_existing_file_in(destination,&backups_path())
+}
+
+fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
     let metadata=match fs::symlink_metadata(destination){
         Ok(value)=>value,Err(error) if error.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(error)=>return Err(error)
     };
     if metadata.file_type().is_symlink()||!metadata.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidInput,"Refusing to back up a non-regular destination file"));}
-    let root=backups_path();fs::create_dir_all(&root)?;
+    fs::create_dir_all(root)?;
+    let destination_key=path_key(destination);
+    let destination_hash=hex::encode(hash_file(destination)?);
+
+    // Retries can reach the backup step repeatedly when the final replacement
+    // is blocked (for example, by a Windows file lock). Reuse a verified
+    // backup of the same path and exact content instead of filling the disk.
+    if let Ok(items)=fs::read_dir(root){
+        for item in items.flatten(){
+            let manifest_path=item.path();
+            if manifest_path.extension().and_then(|value|value.to_str())!=Some("json"){continue;}
+            let Ok(bytes)=fs::read(&manifest_path) else{continue;};
+            let Ok(stored)=serde_json::from_slice::<StoredBackup>(&bytes) else{continue;};
+            if path_key(Path::new(&stored.entry.original_path))!=destination_key
+                ||stored.entry.size!=metadata.len()
+            {continue;}
+            let backup_name=Path::new(&stored.backup_file);
+            if backup_name.components().count()!=1
+                ||backup_name.file_name().and_then(|value|value.to_str())!=Some(stored.backup_file.as_str())
+            {continue;}
+            let backup_path=root.join(backup_name);
+            if let Ok(existing_hash)=hash_file(&backup_path){
+                if hex::encode(existing_hash)==destination_hash{return Ok(());}
+            }
+        }
+    }
+
     let counter=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
     let id=format!("{}-{counter}",Local::now().format("%Y%m%d%H%M%S%3f"));
     let backup_file=format!("{id}.bak");let backup_path=root.join(&backup_file);
@@ -281,9 +313,41 @@ fn backup_existing_file(destination:&Path)->io::Result<()>{
     let entry=BackupEntry{id:id.clone(),original_path:destination.to_string_lossy().to_string(),created_at:Local::now().to_rfc3339(),size:metadata.len()};
     let stored=StoredBackup{entry,backup_file,sha256};
     let record_tmp=root.join(format!(".{id}.json.tmp"));
-    let result=(||{fs::write(&record_tmp,serde_json::to_vec(&stored).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;fs::rename(&record_tmp,root.join(format!("{id}.json")))?;Ok(())})();
-    if result.is_err(){let _=remove_if_exists(&backup_path);let _=remove_if_exists(&record_tmp);}result
+    let result=(||{
+        fs::write(&record_tmp,serde_json::to_vec(&stored).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;
+        fs::rename(&record_tmp,root.join(format!("{id}.json")))?;
+        Ok(())
+    })();
+    if result.is_err(){let _=remove_if_exists(&backup_path);let _=remove_if_exists(&record_tmp);}
+    result?;
+    prune_backup_store(root);
+    Ok(())
 }
+
+fn prune_backup_store(root:&Path){
+    let Ok(items)=fs::read_dir(root) else{return;};
+    let mut entries=Vec::<(String,PathBuf,PathBuf)>::new();
+    for item in items.flatten(){
+        let manifest_path=item.path();
+        if manifest_path.extension().and_then(|value|value.to_str())!=Some("json"){continue;}
+        let Ok(bytes)=fs::read(&manifest_path) else{continue;};
+        let Ok(stored)=serde_json::from_slice::<StoredBackup>(&bytes) else{continue;};
+        let backup_name=Path::new(&stored.backup_file);
+        if backup_name.components().count()!=1
+            ||backup_name.file_name().and_then(|value|value.to_str())!=Some(stored.backup_file.as_str())
+        {continue;}
+        let backup_path=root.join(backup_name);
+        if backup_path.is_file(){
+            entries.push((stored.entry.created_at,manifest_path,backup_path));
+        }
+    }
+    entries.sort_by(|left,right|right.0.cmp(&left.0));
+    for (_,manifest_path,backup_path) in entries.into_iter().skip(MAX_BACKUP_ENTRIES){
+        let _=remove_if_exists(&backup_path);
+        let _=remove_if_exists(&manifest_path);
+    }
+}
+
 fn append_sync_report(config:&SyncConfig,summary:&SyncSummary)->io::Result<()>{
     let path=history_path();if let Some(parent)=path.parent(){fs::create_dir_all(parent)?;}
     let value=serde_json::json!({
@@ -390,6 +454,23 @@ fn ensure_dir(root:&Path,relative:&Path)->io::Result<()>{
 #[derive(Debug,Default,Serialize,Deserialize)]
 struct SyncState{#[serde(default)] files:BTreeMap<String,String>}
 
+#[cfg(windows)]
+fn normalize_windows_state_keys(state:&mut SyncState)->Result<(),String>{
+    let mut normalized=BTreeMap::<String,String>::new();
+    for (key,hash) in std::mem::take(&mut state.files){
+        let key=key.to_lowercase();
+        if let Some(previous)=normalized.get(&key){
+            if previous!=&hash{
+                return Err(format!("Existing two-way history contains case-colliding entries for {key}; refusing to guess which baseline is valid."));
+            }
+        }else{
+            normalized.insert(key,hash);
+        }
+    }
+    state.files=normalized;
+    Ok(())
+}
+
 #[derive(Debug,Serialize,Deserialize)]
 struct TransferCheckpoint{
     version:u32,
@@ -455,7 +536,9 @@ fn is_excluded_relative(relative:&Path,rules:&[String])->bool{
         let rule=raw.trim();
         if rule.is_empty(){continue;}
         let rule=rule.replace('\\',"/");
-        if wildcard_match(&rule,&normalized)||wildcard_match(&rule,parts.last().copied().unwrap_or("")){return true;}
+        if wildcard_match(&rule,&normalized)
+            ||parts.iter().any(|part|wildcard_match(&rule,part))
+        {return true;}
         let mut prefix=String::new();
         for part in &parts{
             if !prefix.is_empty(){prefix.push('/');}
@@ -777,7 +860,20 @@ fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[Stri
                 complete=false;
                 continue;
             };
-            files.insert(key.replace('\\',"/"),entry.path().to_path_buf());
+            let raw_key=key.replace('\\',"/");
+            #[cfg(windows)]
+            let normalized_key=raw_key.to_lowercase();
+            #[cfg(not(windows))]
+            let normalized_key=raw_key;
+            if let Some(existing)=files.get(&normalized_key){
+                if existing!=entry.path(){
+                    log(log_file,summary,format!("ERROR case-insensitive path collision in {}: {} conflicts with {}",root.display(),existing.display(),entry.path().display()));
+                    summary.errors+=1;
+                    complete=false;
+                }
+                continue;
+            }
+            files.insert(normalized_key,entry.path().to_path_buf());
         }
     }
     (files,complete)
@@ -905,6 +1001,13 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config
         }
     };
 
+    #[cfg(windows)]
+    if let Err(error)=normalize_windows_state_keys(&mut state){
+        log(log_file,&mut summary,format!("ERROR normalizing Windows two-way history: {error}"));
+        summary.errors+=1;
+        return summary;
+    }
+
     let (source_files,source_complete)=collect_files(src,log_file,&mut summary,&config.exclusions);
     let (destination_files,destination_complete)=collect_files(dst,log_file,&mut summary,&config.exclusions);
     if !source_complete||!destination_complete{
@@ -990,6 +1093,11 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config
                 }
             }
             (None,None)=>{
+                if is_excluded_relative(Path::new(&key),&config.exclusions){
+                    summary.skipped+=1;
+                    log(log_file,&mut summary,format!("SKIP excluded two-way history key: {key}; the previous baseline was retained."));
+                    continue;
+                }
                 if state.files.remove(&key).is_some(){
                     log(log_file,&mut summary,format!("Both copies are absent; cleared history for {key}. No files were deleted."));
                 }
@@ -1211,6 +1319,24 @@ mod tests{
         assert!(validate_backup_file(&legacy,&backup,false).is_err());
     }
 
+    #[test]fn backup_retries_reuse_the_same_verified_backup(){
+        let t=Temp::new();
+        let destination=t.0.join("destination.txt");
+        let backup_root=t.0.join("backups");
+        fs::write(&destination,b"original destination bytes").unwrap();
+        backup_existing_file_in(&destination,&backup_root).unwrap();
+        backup_existing_file_in(&destination,&backup_root).unwrap();
+        let manifests=fs::read_dir(&backup_root).unwrap().filter_map(Result::ok)
+            .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json")).count();
+        assert_eq!(manifests,1,"an unchanged destination must not create duplicate retry backups");
+
+        fs::write(&destination,b"new destination bytes").unwrap();
+        backup_existing_file_in(&destination,&backup_root).unwrap();
+        let manifests=fs::read_dir(&backup_root).unwrap().filter_map(Result::ok)
+            .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json")).count();
+        assert_eq!(manifests,2,"a genuinely different destination version must receive its own backup");
+    }
+
     #[test]fn copies_updates_and_preserves_destination_only_files(){
         let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
         fs::write(a.join("file.txt"),b"old").unwrap();fs::write(b.join("keep.txt"),b"keep").unwrap();
@@ -1241,6 +1367,40 @@ mod tests{
         let third=run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
         assert_eq!(third.errors,0);assert_eq!(fs::read(b.join("from-source.txt")).unwrap(),b"changed at source");
     }
+    #[test]fn two_way_exclusion_keeps_the_previous_baseline_and_does_not_resurrect_a_deleted_file(){
+        let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");
+        fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("audit.log"),b"shared baseline").unwrap();
+        let initial=run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
+        assert_eq!(initial.errors,0);
+        fs::remove_file(a.join("audit.log")).unwrap();
+
+        let mut excluded=two_way_cfg(&a,&b);
+        excluded.exclusions=vec!["*.log".into()];
+        let hidden=run_sync(&excluded,&t.0.join("log"));
+        assert_eq!(hidden.errors,0);
+        assert!(b.join("audit.log").exists());
+
+        let visible=run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
+        assert_eq!(visible.protected,1);
+        assert_eq!(visible.errors,1);
+        assert!(!a.join("audit.log").exists(),"the source deletion must not be undone by a lost baseline");
+        assert_eq!(fs::read(b.join("audit.log")).unwrap(),b"shared baseline");
+    }
+
+    #[cfg(windows)]
+    #[test]fn two_way_case_only_path_difference_is_a_manual_conflict_not_an_overwrite(){
+        let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");
+        fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("Report.txt"),b"source contents").unwrap();
+        fs::write(b.join("report.txt"),b"destination contents").unwrap();
+        let result=run_sync(&two_way_cfg(&a,&b),&t.0.join("log"));
+        assert_eq!(result.conflicts,1);
+        assert_eq!(result.errors,1);
+        assert_eq!(fs::read(a.join("Report.txt")).unwrap(),b"source contents");
+        assert_eq!(fs::read(b.join("report.txt")).unwrap(),b"destination contents");
+    }
+
     #[test]fn two_way_conflict_does_not_overwrite_either_side(){
         let t=Temp::new();let a=t.0.join("source");let b=t.0.join("dest");
         fs::create_dir_all(&a).unwrap();fs::create_dir_all(&b).unwrap();
@@ -1405,6 +1565,8 @@ mod tests{
     #[test]fn wildcard_rules_match_basename_nested_paths_unicode_and_path_separators(){
         assert!(is_excluded_relative(Path::new("dir/cache.tmp"),&["*.tmp".into()]));
         assert!(is_excluded_relative(Path::new("node_modules/pkg/index.js"),&["node_modules".into()]));
+        assert!(is_excluded_relative(Path::new("p/node_modules/x/i.js"),&["node_modules".into()]));
+        assert!(is_excluded_relative(Path::new("p/cache/nested.tmp"),&["*.tmp".into()]));
         assert!(wildcard_match("?.txt","é.txt"));
         assert!(wildcard_match("foo*bar","fooxbar"));
         assert!(!wildcard_match("foo?bar","foo/bar"));
