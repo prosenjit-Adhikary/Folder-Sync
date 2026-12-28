@@ -104,8 +104,10 @@ fs_uninstall_password_done:
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Remove only the uninstall password record on a true manual uninstall.
+  ; Remove startup registration and the uninstall password record only on a
+  ; true manual uninstall. An app update must preserve the startup preference.
   ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "FolderSync"
     ReadEnvStr $R0 "LOCALAPPDATA"
     StrCmp $R0 "" fs_uninstall_password_cleanup_done
     Delete "$R0\FolderSync\uninstall-password.ini"
