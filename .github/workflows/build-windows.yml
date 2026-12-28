@@ -4,22 +4,28 @@ on:
   push:
     branches:
       - main
-      - "feature/**"
     paths-ignore:
       - "**/*.md"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
   workflow_dispatch:
+
+# Keep only the newest run for each PR/branch. This prevents a stream of
+# commits from leaving obsolete Windows installers consuming runner slots.
+concurrency:
+  group: windows-installer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   windows:
+    # Cross-platform PR #4 is intentionally deferred until Windows v1.3.1 is stable.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'feature/cross-platform-linux-macos'
     name: Test and build Windows NSIS installer
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -50,8 +56,15 @@ jobs:
       - name: Verify Windows uninstall password KDF
         run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File src-tauri/resources/uninstall-password-check.ps1 -SelfTest
 
+      - name: Verify Programs and Features registration and hidden password verifier
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-nsis-uninstall-registration.ps1
+
       - name: Build Windows installer
         run: npm run tauri -- build --bundles nsis
+
+      - name: Smoke-test actual Programs and Features registration and uninstaller
+        timeout-minutes: 22
+        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-installed-programs-and-features.ps1
 
       - name: Upload NSIS installer
         uses: actions/upload-artifact@v4

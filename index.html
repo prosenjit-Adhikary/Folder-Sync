@@ -1,176 +1,50 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no">
-  <meta name="theme-color" content="#101827">
-  <title>Folder Sync</title>
-</head>
-<body>
-  <div id="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">⇄</div>
-        <div><h1>Folder Sync</h1><p>Made by Prosenjit Adhikary</p></div>
-      </div>
-      <div id="statusPill" class="pill"><i></i><span id="statusText">Idle</span></div>
-    </header>
-    <main>
-      <section class="panel sync-panel">
-        <div class="heading">
-          <div><h2>Synchronization</h2><p>Preview first, then sync with your safety rules.</p></div>
-          <span id="modeTag" class="tag">ONE-WAY UPDATE</span>
-        </div>
-        <div class="sync-layout">
-          <div class="folders">
-            <div class="field">
-              <label for="source">Source folder</label>
-              <div class="path"><input id="source" placeholder="C:\Users\You\Documents"><button id="browseSource" class="muted">Browse</button></div>
-            </div>
-            <div class="field">
-              <label for="destination">Destination folder <small>(local or \\Server\Share)</small></label>
-              <div class="path"><input id="destination" placeholder="\\ServerName\SharedFolder"><button id="browseDestination" class="muted">Browse</button></div>
-            </div>
-          </div>
-          <aside class="settings">
-            <label class="setting">
-              <span><b>Update mode</b><small>Choose sync direction</small></span>
-              <select id="mode"><option value="one_way">One-way Update</option><option value="two_way">Two-way Update</option></select>
-            </label>
-            <label class="setting">
-              <span><b>Automatic interval</b><small>Repeat scan and update</small></span>
-              <span class="number"><input id="interval" type="number" min="10" max="86400" value="60"> sec</span>
-            </label>
-            <label class="setting check-setting">
-              <span><b>Verify file content</b><small>SHA-256 verification</small></span>
-              <input id="sha256" type="checkbox" checked>
-            </label>
-            <label class="setting check-setting">
-              <span><b>Run at Windows sign-in</b><small>Start when you log in</small></span>
-              <input id="startup" type="checkbox">
-            </label>
-          </aside>
-        </div>
-        <div class="actions">
-          <button id="previewPlan" class="muted">Preview Plan</button>
-          <button id="syncNow" class="primary">↻ Sync Now</button>
-          <button id="startAuto" class="success">Start Auto-Sync</button>
-          <button id="stopAuto" class="danger" disabled>Stop</button>
-          <button id="saveConfig" class="muted save">Save Settings</button>
-        </div>
-        <p id="safetyText" class="notice"><b>One-way safety:</b> Destination-only files are protected and never deleted. Previous destination versions can be restored from backups.</p>
-
-        <details id="advancedSettings" class="advanced">
-          <summary>Advanced settings · profiles · backups</summary>
-          <div class="profile-row">
-            <input id="profileName" placeholder="Profile name (e.g. Office Server)" maxlength="64">
-            <button id="saveProfile" class="muted">Save Profile</button>
-            <select id="profileSelect" aria-label="Saved profiles"><option value="">Select profile</option></select>
-            <button id="loadProfile" class="muted">Load</button>
-            <button id="deleteProfile" class="danger">Delete</button>
-          </div>
-          <div class="advanced-grid">
-            <label class="advanced-item">
-              <span><b>Conflict resolution</b><small>When both sides changed</small></span>
-              <select id="conflictPolicy">
-                <option value="manual">Manual · preserve both copies</option>
-                <option value="keep_source">Keep Source</option>
-                <option value="keep_destination">Keep Destination</option>
-                <option value="keep_both">Keep Both · create conflict copy</option>
-              </select>
-            </label>
-            <label class="advanced-item">
-              <span><b>Network retry attempts</b><small>1 to 10 attempts</small></span>
-              <input id="retryAttempts" type="number" min="1" max="10" value="6">
-            </label>
-            <label class="advanced-item">
-              <span><b>Retry delay</b><small>Seconds between retries</small></span>
-              <input id="retryDelay" type="number" min="1" max="60" value="5">
-            </label>
-            <label class="advanced-item">
-              <span><b>Bandwidth limit</b><small>0 = unlimited · KB/s</small></span>
-              <input id="bandwidthLimit" type="number" min="0" max="10000000" value="0">
-            </label>
-            <label class="advanced-item check-setting">
-              <span><b>Version Backup</b><small>Backup before replacing a file</small></span>
-              <input id="versionBackup" type="checkbox" checked>
-            </label>
-            <label class="advanced-item check-setting">
-              <span><b>Delete Protection</b><small>Deletion propagation is disabled</small></span>
-              <input id="deleteProtection" type="checkbox" checked disabled>
-            </label>
-          </div>
-          <label class="advanced-item exclusions">
-            <span><b>Exclusion rules</b><small>Comma/new-line separated · supports * and ? · examples: *.tmp, *.log, node_modules</small></span>
-            <textarea id="exclusions" rows="2" placeholder="*.tmp, *.log, node_modules, Thumbs.db"></textarea>
-          </label>
-          <div class="backup-row">
-            <span class="backup-label">Saved versions</span>
-            <select id="backupSelect"><option value="">No saved backups</option></select>
-            <button id="refreshBackups" class="muted">Refresh</button>
-            <button id="restoreBackup" class="primary">Restore Selected</button>
-          </div>
-          <section class="extra-section" aria-labelledby="appearanceTitle">
-            <div class="extra-heading">
-              <span><b id="appearanceTitle">Picture Theme</b><small>Upload a picture to use it as the app background.</small></span>
-            </div>
-            <div class="extra-actions">
-              <button id="uploadBackground" class="primary">Upload Picture</button>
-              <button id="clearBackground" class="muted">Remove Picture</button>
-              <span id="backgroundStatus" class="extra-status" aria-live="polite">Using the default theme</span>
-            </div>
-            <p class="extra-note">PNG, JPG/JPEG or WebP · maximum 12 MB · kept locally on this PC.</p>
-          </section>
-          <section class="extra-section" aria-labelledby="uninstallTitle">
-            <div class="extra-heading">
-              <span><b id="uninstallTitle">Windows Uninstall Password</b><small>Protect the normal Windows Installed Apps uninstall action.</small></span>
-              <span id="uninstallStatus" class="extra-status" aria-live="polite">Checking...</span>
-            </div>
-            <div class="uninstall-grid">
-              <label id="currentPasswordWrap" class="uninstall-field" hidden>
-                <span>Current password</span>
-                <input id="currentUninstallPassword" type="password" autocomplete="current-password" maxlength="128" placeholder="Current password">
-              </label>
-              <label class="uninstall-field">
-                <span>New password</span>
-                <input id="newUninstallPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="8-128 characters">
-              </label>
-              <label class="uninstall-field">
-                <span>Confirm new password</span>
-                <input id="confirmUninstallPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Re-enter new password">
-              </label>
-            </div>
-            <div class="extra-actions">
-              <button id="saveUninstallPassword" class="primary">Set / Change Password</button>
-              <button id="removeUninstallPassword" class="danger" disabled>Remove Password</button>
-            </div>
-            <p class="extra-note">Only a salted PBKDF2-SHA256 hash is saved; the password is never stored as plain text. The normal Windows uninstall entry remains available under Settings → Apps → Installed apps. This is a confirmation guard, not protection against a local administrator manually removing app files.</p>
-          </section>
-          <p class="advanced-note">Profiles, backup history and reports are stored under %LOCALAPPDATA%\\FolderSync. Deletions are never automatically propagated.</p>
-        </details>
-      </section>
-
-      <section class="panel activity-panel">
-        <div class="heading">
-          <div><h2>Activity</h2><p id="caption">Sync results and network status appear here.</p></div>
-          <button id="toggleActivity" class="link" aria-expanded="false" aria-controls="activityContent">Show Activity</button>
-        </div>
-        <div id="activityContent" hidden>
-          <div class="activity-actions">
-            <button id="exportReport" class="link">Export CSV Report</button>
-            <button id="clearLogs" class="link">Clear view</button>
-          </div>
-          <div class="stats">
-            <div><span>Copied</span><b id="copied">0</b></div>
-            <div><span>Skipped</span><b id="skipped">0</b></div>
-            <div><span>Errors</span><b id="errors">0</b></div>
-          </div>
-          <div id="logs" role="log" aria-live="polite"><p class="empty">Ready. Select folders, then choose Preview Plan or Sync Now.</p></div>
-        </div>
-      </section>
-    </main>
-    <footer><span>Folder Sync v1.3.0</span><span>Windows · Rust · Tauri</span></footer>
-  </div>
-  <script type="module" src="/src/main.js"></script>
-</body>
-</html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no"><meta name="theme-color" content="#101827"><title>Folder Sync</title></head>
+<body><div id="app">
+<header class="topbar"><div class="brand"><div class="logo">⇄</div><div><h1>Folder Sync</h1><p>Made by Prosenjit Adhikary</p></div></div><div id="statusPill" class="pill"><i></i><span id="statusText">Idle</span></div></header>
+<nav class="main-nav" role="tablist" aria-label="Application sections"><button class="nav-button active" data-view-button="sync" role="tab" aria-selected="true">Sync</button><button class="nav-button" data-view-button="advanced" role="tab" aria-selected="false">Advanced</button><button class="nav-button" data-view-button="activity" role="tab" aria-selected="false">Activity</button></nav>
+<main>
+<section class="view active" data-view-panel="sync" role="tabpanel" aria-label="Synchronization"><section class="panel sync-panel">
+<div class="heading"><div><h2>Synchronization</h2><p>Choose folders and run a protected update.</p></div><span id="modeTag" class="tag">ONE-WAY UPDATE</span></div>
+<div class="sync-layout"><div class="folders">
+<div class="field"><div class="field-title"><label for="source">Source folder</label><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Source folder information" aria-expanded="false">i</button><div class="info-popover" hidden>Folder that contains the files to synchronize. In two-way mode, both folders can send changes.</div></div></div><div class="path"><input id="source" placeholder="C:\Users\You\Documents"><button id="browseSource" class="muted">Browse</button></div></div>
+<div class="field"><div class="field-title"><label for="destination">Destination folder</label><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Destination folder information" aria-expanded="false">i</button><div class="info-popover" hidden>Target folder for synchronized files. Local paths and Windows network shares such as \\Server\Share are supported.</div></div></div><div class="path"><input id="destination" placeholder="\\ServerName\SharedFolder"><button id="browseDestination" class="muted">Browse</button></div></div>
+</div><aside class="settings">
+<div class="setting"><label for="mode">Update mode</label><div class="setting-end"><select id="mode"><option value="one_way">One-way Update</option><option value="two_way">Two-way Update</option></select><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Update mode information" aria-expanded="false">i</button><div class="info-popover" hidden>One-way sends source changes to the destination. Two-way compares changes on both sides and protects conflicts and possible deletions.</div></div></div></div>
+<div class="setting"><label for="interval">Auto interval</label><div class="setting-end"><span class="number"><input id="interval" type="number" min="10" max="86400" value="60"> sec</span><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Automatic interval information" aria-expanded="false">i</button><div class="info-popover" hidden>Time between automatic synchronization scans. Minimum 10 seconds; default is 60 seconds.</div></div></div></div>
+<div class="setting"><label for="sha256">Verify file content</label><div class="setting-end"><input id="sha256" type="checkbox" checked><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="File verification information" aria-expanded="false">i</button><div class="info-popover" hidden>Compare SHA-256 hashes to verify file content. Two-way mode always requires hash-based change detection.</div></div></div></div>
+<div class="setting"><label for="startup">Run at sign-in</label><div class="setting-end"><input id="startup" type="checkbox"><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Startup information" aria-expanded="false">i</button><div class="info-popover" hidden>Start Folder Sync when you sign in to Windows. You can close the app to the system tray.</div></div></div></div>
+</aside></div>
+<div class="actions"><button id="previewPlan" class="muted">Preview Plan</button><button id="syncNow" class="primary">↻ Sync Now</button><button id="startAuto" class="success">Start Auto-Sync</button><button id="stopAuto" class="danger" disabled>Stop</button><button id="saveConfig" class="muted save">Save Settings</button></div>
+<p id="safetyText" class="notice"><b>One-way safety:</b> Destination-only files are protected and never deleted.</p>
+</section></section>
+<section class="view" data-view-panel="advanced" role="tabpanel" aria-label="Advanced settings" hidden><section class="panel advanced-panel">
+<div class="heading compact-heading"><div><h2>Advanced settings</h2><p>Detailed controls, organized into compact sections.</p></div></div>
+<nav class="sub-nav" role="tablist" aria-label="Advanced settings sections"><button class="sub-button active" data-advanced-tab="profiles" role="tab" aria-selected="true">Profiles</button><button class="sub-button" data-advanced-tab="transfer" role="tab" aria-selected="false">Transfer</button><button class="sub-button" data-advanced-tab="backups" role="tab" aria-selected="false">Backups</button><button class="sub-button" data-advanced-tab="appearance" role="tab" aria-selected="false">Appearance</button><button class="sub-button" data-advanced-tab="uninstall" role="tab" aria-selected="false">Uninstall</button></nav>
+<section class="advanced-content active" data-advanced-panel="profiles" role="tabpanel"><div class="section-title"><h3>Sync profiles</h3><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Profiles information" aria-expanded="false">i</button><div class="info-popover" hidden>Save named sets of folders and sync preferences. Loading a profile fills the settings on the Sync screen; it does not start synchronization.</div></div></div><div class="profile-row"><input id="profileName" placeholder="Profile name" maxlength="64" aria-label="Profile name"><button id="saveProfile" class="primary">Save Profile</button></div><div class="profile-row secondary-row"><select id="profileSelect" aria-label="Saved profiles"><option value="">Select profile</option></select><button id="loadProfile" class="muted">Load</button><button id="deleteProfile" class="danger">Delete</button></div><p class="section-hint">Profiles are stored locally on this PC.</p></section>
+<section class="advanced-content" data-advanced-panel="transfer" role="tabpanel" hidden><div class="section-title"><h3>Transfer &amp; safety</h3><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Transfer settings information" aria-expanded="false">i</button><div class="info-popover" hidden>Control conflict handling, network retries, transfer speed and excluded files. Deletion propagation remains disabled for safety.</div></div></div>
+<div class="transfer-grid"><label class="advanced-item"><span>Conflict resolution</span><select id="conflictPolicy"><option value="manual">Manual · preserve both</option><option value="keep_source">Keep Source</option><option value="keep_destination">Keep Destination</option><option value="keep_both">Keep Both · copy conflict</option></select></label><label class="advanced-item"><span>Network retries</span><input id="retryAttempts" type="number" min="1" max="10" value="6"></label><label class="advanced-item"><span>Retry delay (sec)</span><input id="retryDelay" type="number" min="1" max="60" value="5"></label><label class="advanced-item"><span>Bandwidth limit (KB/s)</span><input id="bandwidthLimit" type="number" min="0" max="10000000" value="0"></label><label class="advanced-item check-item"><span>Version backup<div class="item-subtitle">Before replacing a file</div></span><input id="versionBackup" type="checkbox" checked></label><label class="advanced-item check-item"><span>Delete protection<div class="item-subtitle">Always enabled</div></span><input id="deleteProtection" type="checkbox" checked disabled></label></div>
+<label class="exclusion-field" for="exclusions"><span>Exclude files or folders</span><textarea id="exclusions" rows="2" placeholder="*.tmp, *.log, node_modules"></textarea></label><div class="inline-info"><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Exclusion rules information" aria-expanded="false">i</button><div class="info-popover" hidden>Separate rules with commas or new lines. Wildcards * and ? are supported; matching files and folders are skipped.</div></div><span>Wildcards supported · comma or new-line separated</span></div></section>
+<section class="advanced-content" data-advanced-panel="backups" role="tabpanel" hidden><div class="section-title"><h3>Saved file versions</h3><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Backups information" aria-expanded="false">i</button><div class="info-popover" hidden>When Version Backup is enabled, destination files are saved before replacement. Choose a saved version to restore it; the current file is backed up first.</div></div></div><div class="backup-row"><select id="backupSelect" aria-label="Saved versions"><option value="">No saved backups</option></select><button id="refreshBackups" class="muted">Refresh</button><button id="restoreBackup" class="primary">Restore</button></div><p class="section-hint">Backups and history are stored under %LOCALAPPDATA%\FolderSync.</p></section>
+<section class="advanced-content" data-advanced-panel="appearance" role="tabpanel" hidden><div class="section-title"><h3 id="appearanceTitle">Picture theme</h3><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Picture theme information" aria-expanded="false">i</button><div class="info-popover" hidden>Choose a PNG, JPG/JPEG or WebP image as the app background. It is saved locally, restored on restart and can be removed at any time.</div></div></div><div class="picture-actions"><button id="uploadBackground" class="primary">Upload Picture</button><button id="clearBackground" class="muted">Remove Picture</button><span id="backgroundStatus" class="extra-status" aria-live="polite">Using the default theme</span></div><p class="section-hint">PNG, JPG/JPEG or WebP · maximum 12 MB · stored on this PC.</p></section>
+<section class="advanced-content" data-advanced-panel="uninstall" role="tabpanel" hidden>
+<div class="section-title"><h3>Windows uninstall protection</h3><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Uninstall password information" aria-expanded="false">i</button><div class="info-popover" hidden>A password is requested when a normal Windows uninstall is started. App updates are not blocked. Keep the password in a password manager; there is no insecure password bypass or recovery shortcut.</div></div></div>
+<div class="uninstall-card">
+<div class="uninstall-summary"><div id="uninstallShield" class="uninstall-shield" aria-hidden="true">✓</div><div class="uninstall-summary-copy"><strong id="uninstallStatus" aria-live="polite">Checking protection...</strong><span id="uninstallDescription">Checking this PC's password setting.</span></div><span id="uninstallState" class="security-state" data-state="checking">CHECKING</span></div>
+<div id="uninstallActionsHome" class="uninstall-actions"><button id="enableUninstallPassword" class="primary" type="button">Enable protection</button><button id="changeUninstallPassword" class="primary" type="button" hidden>Change password</button><button id="removeUninstallPassword" class="danger" type="button" hidden>Remove protection</button></div>
+<div id="uninstallEditor" hidden>
+<div class="uninstall-grid">
+<label id="currentPasswordWrap" class="uninstall-field" hidden><span>Current password</span><div class="password-field"><input id="currentUninstallPassword" type="password" autocomplete="current-password" maxlength="128" placeholder="Enter current password"><button class="password-visibility" type="button" data-password-toggle="currentUninstallPassword" aria-label="Show current password" aria-pressed="false">Show</button></div></label>
+<label id="newPasswordWrap" class="uninstall-field" hidden><span>New password</span><div class="password-field"><input id="newUninstallPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Enter new password"><button class="password-visibility" type="button" data-password-toggle="newUninstallPassword" aria-label="Show new password" aria-pressed="false">Show</button></div></label>
+<label id="confirmPasswordWrap" class="uninstall-field" hidden><span>Confirm new password</span><div class="password-field"><input id="confirmUninstallPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Re-enter new password"><button class="password-visibility" type="button" data-password-toggle="confirmUninstallPassword" aria-label="Show confirmation password" aria-pressed="false">Show</button></div></label>
+</div>
+<p id="uninstallPolicy" class="uninstall-policy">Use 8–128 printable ASCII characters. Your password is stored as a salted hash on this PC.</p>
+<p id="uninstallMessage" class="uninstall-message" role="status" aria-live="polite">Only the password hash is stored locally.</p>
+<div class="uninstall-actions"><button id="saveUninstallPassword" class="primary" type="button">Enable protection</button><button id="cancelUninstallEdit" class="muted" type="button">Cancel</button></div>
+</div>
+</div>
+</section>
+</section></section>
+<section class="view" data-view-panel="activity" role="tabpanel" aria-label="Activity" hidden><section class="panel activity-panel"><div class="heading"><div><h2>Activity</h2><p id="caption">Sync results and recent messages appear here.</p></div><div class="activity-actions"><button id="exportReport" class="link">Export CSV</button><button id="clearLogs" class="link">Clear view</button></div></div><div class="stats"><div><span>Copied</span><b id="copied">0</b></div><div><span>Skipped</span><b id="skipped">0</b></div><div><span>Errors</span><b id="errors">0</b></div></div><div class="log-heading"><h3>Recent events</h3><div class="info-wrap"><button class="info-button" type="button" data-info-toggle aria-label="Activity log information" aria-expanded="false">i</button><div class="info-popover" hidden>Shows the latest events from this app session. Full synchronization history remains stored on disk and can be exported as CSV.</div></div></div><div id="logs" role="log" aria-live="polite"><p class="empty">Ready. Select folders, then choose Preview Plan or Sync Now.</p></div></section></section>
+</main><footer><span>Folder Sync v1.3.1</span><span>Windows · Rust · Tauri</span></footer>
+</div><script type="module" src="/src/main.js"></script></body></html>

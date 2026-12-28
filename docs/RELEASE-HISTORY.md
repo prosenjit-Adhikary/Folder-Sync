@@ -76,7 +76,7 @@ Includes the core v1.0.x–v1.1.x functionality plus:
 This is a full Windows x64 installer, not an incremental patch. Unit tests cover implemented preview, safety, exclusion, conflict and resumable-transfer logic. Real SMB outage/reconnect, forced-process-termination and reboot recovery remain environment-dependent and must be tested on a Windows PC with an SMB server.
 
 
-## v1.3.0 — Picture Themes & Uninstall Protection (current)
+## v1.3.0 — Picture Themes & Uninstall Protection
 
 **[Download Folder.Sync_1.3.0_x64-setup.exe](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/download/v1.3.0/Folder.Sync_1.3.0_x64-setup.exe)** · [Release page and full notes](https://github.com/prosenjit-Adhikary/Folder-Sync/releases/tag/v1.3.0)
 
@@ -90,6 +90,10 @@ Includes the complete v1.2.0 advanced synchronization suite plus:
 6. **Image and asset hardening** — 12 MiB input limit, 10,000 px maximum side, 20-megapixel maximum, full decode validation and a scoped local asset protocol.
 
 The exact-head Windows CI passed frontend build, 24 Rust tests, PowerShell/Rust KDF compatibility, NSIS installer build and artifact upload. Interactive picture rendering and uninstaller acceptance on the end user's Windows PC remain environment-dependent and are not claimed as verified by CI.
+
+## v1.3.1 — Compact interface patch (candidate; not published)
+
+This patch candidate reorganizes the fixed-size window into Sync, Advanced and Activity views. Advanced options use focused tabs with click-to-open information buttons. The Sync screen places source and destination controls before the action row and keeps Save Settings directly beside Stop. The native window automatically sizes to the current monitor's usable work area and DPI scale, within compact minimum and maximum dimensions; the window remains non-resizable. During a sync run, the status light pulses; it remains steady while the automatic scheduler is waiting between runs. Applying a picture theme switches the foreground panels to translucent glass surfaces so the selected image is visible through the application UI while controls remain readable. The candidate installs machine-wide under Program Files with an HKLM Programs and Features entry, migrates the prior default per-user install by launching its `/UPDATE` uninstaller as the unelevated signed-in user (never as the elevated installer), and launches the interactive PowerShell verifier through NSIS `nsExec` to avoid a visible console window. Custom prior install locations are not auto-executed. Password management has separate Enable, Change and Remove flows, visible protection state, temporary show/hide controls and inline validation. Existing PBKDF2 password records and fail-closed uninstall behavior are preserved. The v1.3.1 installer requests Administrator/UAC permission. CI now performs an actual silent install, checks the HKLM uninstall registration and executes the generated uninstaller to verify registry cleanup. The published v1.3.0 installer remains unchanged; no v1.3.1 download is available until exact-head CI passes and the patch is released.
 
 ## Versioning policy
 
