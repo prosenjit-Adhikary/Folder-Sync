@@ -137,7 +137,7 @@ function buttons() {
   $("previewPlan").disabled = syncing || autoRunning;
   for (const id of [
     "source", "destination", "browseSource", "browseDestination", "mode",
-    "sha256", "interval", "conflictPolicy", "exclusions", "retryAttempts",
+    "interval", "conflictPolicy", "exclusions", "retryAttempts",
     "retryDelay", "bandwidthLimit", "versionBackup", "deleteProtection",
     "saveConfig", "saveProfile", "loadProfile", "profileName", "profileSelect",
     "deleteProfile", "restoreBackup"
@@ -145,6 +145,7 @@ function buttons() {
     const element = $(id);
     if (element) element.disabled = configLocked;
   }
+  $("sha256").disabled = configLocked || $("mode").value === "two_way";
   $("restoreBackup").title = configLocked
     ? "Stop auto-sync or wait for the current scan before restoring a saved version."
     : "Restore a saved file version. One-way sync may later replace a destination restore with the source copy.";
