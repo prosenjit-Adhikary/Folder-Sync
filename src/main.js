@@ -285,10 +285,24 @@ $("restoreBackup").onclick = async () => {
     ? "\n\nOne-way mode treats Source as authoritative. If this backup belongs to a Destination file, the next sync may replace the restored content with the current Source copy."
     : "";
   if (!confirm("Restore this saved version over the current file? The current file will first be backed up." + oneWayWarning)) return;
+  if (syncing || autoRunning) {
+    status("Stop auto-sync and wait for the active operation before restoring.", "warning");
+    return;
+  }
+  syncing = true;
+  buttons();
+  status("Restoring saved version...", "transferring");
   try {
     log([await invoke("restore_backup", { id })]);
-    await loadBackups(""); status("Backup restored", "good");
-  } catch (error) { log(["RESTORE ERROR: " + error]); status("Restore failed", "warning"); }
+    await loadBackups("");
+    status("Backup restored", "good");
+  } catch (error) {
+    log(["RESTORE ERROR: " + error]);
+    status("Restore failed", "warning");
+  } finally {
+    syncing = false;
+    buttons();
+  }
 };
 $("exportReport").onclick = async () => {
   try {
