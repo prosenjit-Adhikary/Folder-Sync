@@ -29,15 +29,27 @@ fn auto_worker_active(running:&AtomicBool,generation:&AtomicU64,worker_generatio
     running.load(Ordering::SeqCst)&&generation.load(Ordering::SeqCst)==worker_generation
 }
 
-#[tauri::command]
-fn manual_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
-    validate(&config)?;
-    let _guard = state.sync_gate.try_lock().map_err(|_| "A sync operation is already running.".to_string())?;
-    {
-        let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
-        *latest = Some(config.clone());
+fn ensure_auto_sync_stopped(running:&AtomicBool)->Result<(),String>{
+    if running.load(Ordering::SeqCst){
+        Err("Stop auto-sync before changing settings or loading/saving a profile.".into())
+    }else{
+        Ok(())
     }
-    Ok(run_sync(&config, &log_path()))
+}
+
+#[tauri::command]
+async fn manual_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
+    let sync_gate=Arc::clone(&state.sync_gate);
+    let latest_config=Arc::clone(&state.latest_config);
+    tauri::async_runtime::spawn_blocking(move || {
+        validate(&config)?;
+        let _guard=sync_gate.try_lock().map_err(|_|"A sync operation is already running.".to_string())?;
+        {
+            let mut latest=latest_config.lock().map_err(|e|e.to_string())?;
+            *latest=Some(config.clone());
+        }
+        Ok(run_sync(&config,&log_path()))
+    }).await.map_err(|error|format!("Manual sync worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -45,13 +57,14 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
     // Serialize start/stop transitions so a fast restart cannot leave two
     // scheduler threads alive for the same configuration.
     let _control = state.auto_control.lock().map_err(|e| e.to_string())?;
+    ensure_auto_sync_stopped(&state.auto_running)?;
     validate(&config)?;
     {
         let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
         *latest = Some(config.clone());
     }
     if state.auto_running.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        return Ok("Auto-sync is already running; settings have been updated.".into());
+        return Err("Auto-sync state changed while starting; no settings were changed.".into());
     }
 
     let running = Arc::clone(&state.auto_running);
@@ -102,6 +115,8 @@ fn stop_auto_sync(state: State<'_, AppState>) -> Result<String, String> {
 
 #[tauri::command]
 fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
+    let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    ensure_auto_sync_stopped(&state.auto_running)?;
     validate_options(&config)?;
     persist_config(&config)?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
@@ -111,6 +126,8 @@ fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), Str
 
 #[tauri::command]
 fn load_config(state: State<'_, AppState>) -> Result<Option<SyncConfig>, String> {
+    let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    ensure_auto_sync_stopped(&state.auto_running)?;
     let config = read_config()?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
     *latest = config.clone();
@@ -119,10 +136,13 @@ fn load_config(state: State<'_, AppState>) -> Result<Option<SyncConfig>, String>
 
 
 #[tauri::command]
-fn preview_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
-    validate(&config)?;
-    let _guard = state.sync_gate.try_lock().map_err(|_| "A sync operation is already running.".to_string())?;
-    Ok(build_preview(&config, &log_path()))
+async fn preview_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
+    let sync_gate=Arc::clone(&state.sync_gate);
+    tauri::async_runtime::spawn_blocking(move || {
+        validate(&config)?;
+        let _guard=sync_gate.try_lock().map_err(|_|"A sync operation is already running.".to_string())?;
+        Ok(build_preview(&config,&log_path()))
+    }).await.map_err(|error|format!("Sync preview worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -130,6 +150,8 @@ fn list_profiles() -> Result<Vec<String>, String> { read_profiles() }
 
 #[tauri::command]
 fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
+    let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    ensure_auto_sync_stopped(&state.auto_running)?;
     validate_options(&config)?;
     persist_profile(&name, &config)?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
@@ -139,6 +161,8 @@ fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) ->
 
 #[tauri::command]
 fn load_profile(name: String, state: State<'_, AppState>) -> Result<SyncConfig, String> {
+    let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    ensure_auto_sync_stopped(&state.auto_running)?;
     let config = read_profile(&name)?;
     validate_options(&config)?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
@@ -153,9 +177,12 @@ fn delete_profile(name: String) -> Result<(), String> { remove_profile(&name) }
 fn list_backups() -> Result<Vec<BackupEntry>, String> { read_backups() }
 
 #[tauri::command]
-fn restore_backup(id: String, state: State<'_, AppState>) -> Result<String, String> {
-    let _guard = state.sync_gate.try_lock().map_err(|_| "Cannot restore a backup while sync is active.".to_string())?;
-    restore_saved_backup(&id)
+async fn restore_backup(id: String, state: State<'_, AppState>) -> Result<String, String> {
+    let sync_gate=Arc::clone(&state.sync_gate);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard=sync_gate.try_lock().map_err(|_|"Cannot restore a backup while sync is active.".to_string())?;
+        restore_saved_backup(&id)
+    }).await.map_err(|error|format!("Backup restore worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -264,7 +291,16 @@ fn main() {
     let sync_gate = Arc::new(Mutex::new(()));
     let latest_config = Arc::new(Mutex::new(None));
 
-    tauri::Builder::default()
+    let builder=tauri::Builder::default();
+    #[cfg(windows)]
+    let builder=builder.plugin(tauri_plugin_single_instance::init(|app,_argv,_cwd|{
+        if let Some(window)=app.get_webview_window("main"){
+            let _=window.show();
+            let _=window.set_focus();
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             auto_running: Arc::clone(&auto_running),
@@ -417,6 +453,14 @@ mod scheduler_tests {
     fn adaptive_window_size_has_safe_minimums_for_small_displays() {
         assert_eq!(adaptive_window_size(640, 480, 1.5), (402, 300));
         assert_eq!(adaptive_window_size(800, 600, 0.0), (776, 552));
+    }
+
+    #[test]
+    fn config_changes_are_rejected_while_auto_sync_is_running() {
+        let running=AtomicBool::new(true);
+        assert!(ensure_auto_sync_stopped(&running).is_err());
+        running.store(false,Ordering::SeqCst);
+        assert!(ensure_auto_sync_stopped(&running).is_ok());
     }
 
     #[test]
