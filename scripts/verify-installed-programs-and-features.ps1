@@ -146,9 +146,54 @@ function Invoke-InstallerProcess {
         Write-Output 'The current CI process is already elevated; launching the installer directly.'
     }
 
-    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
+    $workingDirectory = Split-Path -Parent $FilePath
+    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -WorkingDirectory $workingDirectory -PassThru
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $nextDiagnosticSeconds = 30
     try {
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        while (-not $process.WaitForExit(500)) {
+            if ($timer.Elapsed.TotalSeconds -ge $nextDiagnosticSeconds) {
+                $process.Refresh()
+                Write-Warning "$Description is still running after $nextDiagnosticSeconds seconds (pid=$($process.Id), responding=$($process.Responding), mainWindow=$($process.MainWindowTitle))."
+                $allProcesses = @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue)
+                $processIds = [System.Collections.Generic.HashSet[int]]::new()
+                [void]$processIds.Add([int]$process.Id)
+                $changed = $true
+                while ($changed) {
+                    $changed = $false
+                    foreach ($candidate in $allProcesses) {
+                        if ($processIds.Contains([int]$candidate.ParentProcessId) -and
+                            $processIds.Add([int]$candidate.ProcessId)) {
+                            $changed = $true
+                        }
+                    }
+                }
+                $children = $allProcesses |
+                    Where-Object { $processIds.Contains([int]$_.ProcessId) } |
+                    Select-Object ProcessId, ParentProcessId, SessionId, Name, ExecutablePath, CommandLine
+                if ($children) {
+                    Write-Output "Installer process tree for ${Description}:"
+                    $children | Format-List | Out-String | Write-Output
+                } else {
+                    Write-Warning "No process snapshot was available for $Description."
+                }
+                $explorer = Get-Process -Name explorer -ErrorAction SilentlyContinue |
+                    Select-Object Id, SessionId, StartTime
+                if ($explorer) {
+                    Write-Output "Interactive Explorer sessions:"
+                    $explorer | Format-Table -AutoSize | Out-String | Write-Output
+                }
+                if ($InstallerLogPath -and (Test-Path -LiteralPath $InstallerLogPath)) {
+                    Get-Content -LiteralPath $InstallerLogPath -Tail 80 |
+                        ForEach-Object { Write-Output "NSIS: $_" }
+                } else {
+                    Write-Warning "NSIS log has not been created for $Description."
+                }
+                $nextDiagnosticSeconds += 30
+            }
+            if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) { break }
+        }
+        if (-not $process.HasExited) {
             Write-Warning "$Description exceeded its $TimeoutSeconds-second timeout; terminating the process."
             try { $process.Kill($true) } catch {
                 try { $process.Kill() } catch { Write-Warning "Could not terminate process $($process.Id): $_" }

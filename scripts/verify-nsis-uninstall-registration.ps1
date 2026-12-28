@@ -50,4 +50,14 @@ $postUninstall = $hook.Substring($hook.IndexOf('!macro NSIS_HOOK_POSTUNINSTALL')
 if ($postUninstall -notmatch '(?s)\$\{If\} \$UpdateMode <> 1.*?DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "FolderSync"') {
     throw 'Manual uninstall must remove the FolderSync startup value without removing it during update mode.'
 }
+foreach ($label in @('fs_user_migration_app_running:', 'fs_user_migration_custom_path:', 'fs_user_migration_launch_failed:', 'fs_user_migration_invalid:')) {
+    $pattern = '(?s)' + [regex]::Escape($label) + '\s*IfSilent fs_user_migration_abort'
+    if ($hook -notmatch $pattern) {
+        throw "Silent migration failure must abort without opening a MessageBox: $label"
+    }
+}
+if ($hook -notmatch '(?s)fs_uninstall_password_blocked:\s*IfSilent fs_uninstall_password_abort') {
+    throw 'Silent password-protected uninstall must fail without opening a modal MessageBox.'
+}
+
 Write-Output 'PASS: machine-wide Programs and Features registration, safe unelevated legacy migration, hidden verifier startup cleanup, and interactive password protection are configured.'

@@ -38,19 +38,27 @@ fs_user_migration_not_running:
   Goto fs_user_migration_done
 
 fs_user_migration_app_running:
+  IfSilent fs_user_migration_abort
   MessageBox MB_ICONSTOP|MB_OK "Close Folder Sync before installing the machine-wide version, then run this installer again. The existing installation has been left untouched."
-  Abort
+  Goto fs_user_migration_abort
 
 fs_user_migration_custom_path:
+  IfSilent fs_user_migration_abort
   MessageBox MB_ICONSTOP|MB_OK "A previous per-user Folder Sync installation uses a custom location. Uninstall that copy from its own uninstall.exe first, then run this installer again. Your user data and uninstall password are kept separately."
-  Abort
+  Goto fs_user_migration_abort
 
 fs_user_migration_launch_failed:
+  IfSilent fs_user_migration_abort
   MessageBox MB_ICONSTOP|MB_OK "The previous per-user Folder Sync copy could not be started safely as the signed-in user. Close Folder Sync and uninstall the old copy manually, then run this installer again. The old installation has been left in place."
-  Abort
+  Goto fs_user_migration_abort
 
 fs_user_migration_invalid:
+  IfSilent fs_user_migration_abort
   MessageBox MB_ICONSTOP|MB_OK "An invalid previous Folder Sync uninstall registration was found. No old program was executed. Remove the old per-user installation manually, then run this installer again."
+  Goto fs_user_migration_abort
+
+fs_user_migration_abort:
+  SetErrorLevel 1
   Abort
 
 fs_user_migration_done:
@@ -96,7 +104,9 @@ fs_startup_migration_done:
   StrCmp $R1 "0" fs_uninstall_password_done fs_uninstall_password_blocked
 
 fs_uninstall_password_blocked:
+  IfSilent fs_uninstall_password_abort
   MessageBox MB_ICONSTOP|MB_OK "Folder Sync was not removed. The uninstall password could not be verified."
+fs_uninstall_password_abort:
   SetErrorLevel 1
   Quit
 

@@ -1,7 +1,7 @@
 use chrono::Local;
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions},io::{self,Read,Seek,SeekFrom,Write},path::{Component,Path,PathBuf},thread,time::{Duration,Instant,UNIX_EPOCH}};
+use std::{cell::RefCell,collections::{BTreeMap,BTreeSet},fs::{self,File,FileTimes,OpenOptions},io::{self,Read,Seek,SeekFrom,Write},path::{Component,Path,PathBuf},thread,time::{Duration,Instant,UNIX_EPOCH}};
 use walkdir::WalkDir;
 use crate::win_replace::{replace_file_safely,set_internal_file_hidden};
 
@@ -15,6 +15,28 @@ const MAX_BACKUP_BYTES:u64=2*1024*1024*1024;
 static TEMP_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
 static PROFILE_STORE_GATE:std::sync::Mutex<()>=std::sync::Mutex::new(());
 static PERSISTENT_FILE_GATE:std::sync::Mutex<()>=std::sync::Mutex::new(());
+
+thread_local!{
+    static ACTIVE_BACKUP_RUN_ID:RefCell<Option<String>>=RefCell::new(None);
+}
+struct BackupRunGuard{previous:Option<String>,run_id:String}
+impl BackupRunGuard{
+    fn enter()->Self{
+        let sequence=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        let run_id=format!("{}-{sequence:020}",Local::now().format("%Y%m%d%H%M%S%9f"));
+        let previous=ACTIVE_BACKUP_RUN_ID.with(|active|active.replace(Some(run_id.clone())));
+        Self{previous,run_id}
+    }
+}
+impl Drop for BackupRunGuard{
+    fn drop(&mut self){
+        let previous=self.previous.take();
+        ACTIVE_BACKUP_RUN_ID.with(|active|{active.replace(previous);});
+    }
+}
+fn active_backup_run_id()->Option<String>{
+    ACTIVE_BACKUP_RUN_ID.with(|active|active.borrow().clone())
+}
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -56,12 +78,14 @@ pub struct SyncSummary{
 
 #[derive(Debug,Clone,Serialize,Deserialize)]
 pub struct BackupEntry{pub id:String,pub original_path:String,pub created_at:String,pub size:u64}
-#[derive(Debug,Serialize,Deserialize)]
+#[derive(Debug,Clone,Serialize,Deserialize)]
 struct StoredBackup{
     entry:BackupEntry,
     backup_file:String,
     #[serde(default)]
     sha256:String,
+    #[serde(default)]
+    run_id:Option<String>,
 }
 
 pub fn log_path()->PathBuf{
@@ -242,11 +266,33 @@ pub fn save_config(c:&SyncConfig)->Result<(),String>{
 }
 const MAX_BACKUP_ENTRIES:usize=200;
 
+fn write_backup_manifest(root:&Path,target:&Path,stored:&StoredBackup,replace:bool)->io::Result<()>{
+    // The manifest target must be the exact direct-child JSON path discovered
+    // by read_dir (for an update) or constructed from a freshly generated ID.
+    // Never derive a filesystem path from the untrusted stored manifest ID.
+    if target.parent()!=Some(root)||target.extension().and_then(|value|value.to_str())!=Some("json"){
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,"Backup manifest target is outside the backup store"));
+    }
+    let sequence=TEMP_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let temporary=root.join(format!(".backup-manifest-{sequence}.tmp"));
+    let bytes=serde_json::to_vec(stored).map_err(|error|io::Error::new(io::ErrorKind::InvalidData,error))?;
+    let result=(||{
+        let mut output=OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        output.write_all(&bytes)?;
+        output.sync_all()?;
+        drop(output);
+        if replace{replace_file_safely(&temporary,target)}else{fs::rename(&temporary,target)}
+    })();
+    if result.is_err(){let _=remove_if_exists(&temporary);}
+    result
+}
+
 fn backup_existing_file(destination:&Path)->io::Result<()>{
     backup_existing_file_in(destination,&backups_path())
 }
 
 fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
+    let current_run_id=active_backup_run_id();
     let metadata=match fs::symlink_metadata(destination){
         Ok(value)=>value,Err(error) if error.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(error)=>return Err(error)
     };
@@ -263,7 +309,7 @@ fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
             let manifest_path=item.path();
             if manifest_path.extension().and_then(|value|value.to_str())!=Some("json"){continue;}
             let Ok(bytes)=fs::read(&manifest_path) else{continue;};
-            let Ok(stored)=serde_json::from_slice::<StoredBackup>(&bytes) else{continue;};
+            let Ok(mut stored)=serde_json::from_slice::<StoredBackup>(&bytes) else{continue;};
             if path_key(Path::new(&stored.entry.original_path))!=destination_key
                 ||stored.entry.size!=metadata.len()
             {continue;}
@@ -273,7 +319,15 @@ fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
             {continue;}
             let backup_path=root.join(backup_name);
             if let Ok(existing_hash)=hash_file(&backup_path){
-                if hex::encode(existing_hash)==destination_hash{return Ok(());}
+                if hex::encode(existing_hash)==destination_hash{
+                    if let Some(run_id)=current_run_id.as_ref(){
+                        if stored.run_id.as_ref()!=Some(run_id){
+                            stored.run_id=Some(run_id.clone());
+                            write_backup_manifest(root,&manifest_path,&stored,true)?;
+                        }
+                    }
+                    return Ok(());
+                }
             }
         }
     }
@@ -314,22 +368,19 @@ fn backup_existing_file_in(destination:&Path,root:&Path)->io::Result<()>{
         Err(error)=>{let _=remove_if_exists(&backup_path);return Err(error);}
     };
     let entry=BackupEntry{id:id.clone(),original_path:destination.to_string_lossy().to_string(),created_at:Local::now().to_rfc3339(),size:metadata.len()};
-    let stored=StoredBackup{entry,backup_file,sha256};
-    let record_tmp=root.join(format!(".{id}.json.tmp"));
-    let result:io::Result<()>=(||{
-        fs::write(&record_tmp,serde_json::to_vec(&stored).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?)?;
-        fs::rename(&record_tmp,root.join(format!("{id}.json")))?;
-        Ok(())
-    })();
-    if result.is_err(){let _=remove_if_exists(&backup_path);let _=remove_if_exists(&record_tmp);}
-    result?;
-    prune_backup_store(root);
+    let stored=StoredBackup{entry,backup_file,sha256,run_id:current_run_id};
+    let new_manifest=root.join(format!("{id}.json"));
+    if let Err(error)=write_backup_manifest(root,&new_manifest,&stored,false){
+        let _=remove_if_exists(&backup_path);
+        return Err(error);
+    }
+    // The entire current sync batch is retained until the sync has finished.
     Ok(())
 }
 
-fn prune_backup_store(root:&Path){
+fn prune_backup_store(root:&Path,active_run_id:Option<&str>){
     let Ok(items)=fs::read_dir(root) else{return;};
-    let mut entries=Vec::<(String,PathBuf,PathBuf)>::new();
+    let mut entries=Vec::<(String,PathBuf,PathBuf,String,Option<String>)>::new();
     let mut referenced=BTreeSet::<String>::new();
     for item in items.flatten(){
         let manifest_path=item.path();
@@ -342,21 +393,36 @@ fn prune_backup_store(root:&Path){
         {continue;}
         let backup_path=root.join(backup_name);
         if backup_path.is_file(){
-            referenced.insert(stored.backup_file);
-            entries.push((stored.entry.created_at,manifest_path,backup_path));
+            referenced.insert(stored.backup_file.clone());
+            entries.push((stored.entry.created_at,manifest_path,backup_path,stored.backup_file,stored.run_id));
         }
     }
     entries.sort_by(|left,right|right.0.cmp(&left.0));
-    let mut total_bytes=entries.iter().fold(0u64,|total,(_,_,backup)|{
+
+    // Preserve the complete current backup-producing run. On a no-op run,
+    // keep the latest stored run rather than pruning it just because no new
+    // destination files needed a backup.
+    let active_present=active_run_id.filter(|run_id|{
+        entries.iter().any(|entry|entry.4.as_deref()==Some(*run_id))
+    }).map(str::to_string);
+    let latest_stored_run=entries.iter()
+        .filter_map(|entry|entry.4.as_ref())
+        .max()
+        .cloned();
+    let protected_run_id=active_present.or(latest_stored_run);
+
+    let mut total_bytes=entries.iter().fold(0u64,|total,(_,_,backup,_,_)|{
         total.saturating_add(fs::metadata(backup).map(|value|value.len()).unwrap_or(0))
     });
     let mut retained=entries.len();
     let mut deletions=entries.into_iter().enumerate().filter_map(|(index,item)|{
-        if index<10{return None;}
+        let belongs_to_protected_run=protected_run_id.as_ref()
+            .is_some_and(|run_id|item.4.as_ref()==Some(run_id));
+        if index<10||belongs_to_protected_run{return None;}
         Some(item)
     }).collect::<Vec<_>>();
     deletions.reverse();
-    for (_,manifest_path,backup_path) in deletions{
+    for (_,manifest_path,backup_path,_,_) in deletions{
         if retained<=MAX_BACKUP_ENTRIES&&total_bytes<=MAX_BACKUP_BYTES{break;}
         let size=fs::metadata(&backup_path).map(|value|value.len()).unwrap_or(0);
         let _=remove_if_exists(&backup_path);
@@ -744,6 +810,9 @@ fn retry_transfer(src:&Path,dst:&Path,retries:u32,delay:Duration,bandwidth_kbps:
     Err(last)
 }
 fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enabled:bool)->io::Result<()>{
+    copy_with_resume_options_using_backup_root(src,dst,bandwidth_kbps,backup_enabled,&backups_path())
+}
+fn copy_with_resume_options_using_backup_root(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enabled:bool,backup_root:&Path)->io::Result<()>{
     let source_before=fs::metadata(src)?;
     if !source_before.is_file(){
         return Err(io::Error::new(io::ErrorKind::InvalidInput,"Source is not a regular file"));
@@ -910,7 +979,7 @@ fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enable
     drop(output);
 
     set_internal_file_hidden(&part,false)?;
-    if backup_enabled{backup_existing_file(dst)?;}
+    if backup_enabled{backup_existing_file_in(dst,backup_root)?;}
     if let Err(error)=replace_file_safely(&part,dst){
         let _=set_internal_file_hidden(&part,true);
         return Err(error);
@@ -1205,7 +1274,11 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config
 }
 
 pub fn run_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
+    let backup_run=BackupRunGuard::enter();
     let summary=run_sync_inner(c,log_file);
+    let run_id=backup_run.run_id.clone();
+    drop(backup_run);
+    prune_backup_store(&backups_path(),Some(&run_id));
     let _=append_sync_report(c,&summary);
     summary
 }
@@ -1273,11 +1346,17 @@ pub fn preview_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
         if !source_complete||!destination_complete{summary.errors+=1;log(log_file,&mut summary,"Preview is incomplete because a folder scan had errors.");}
     }else{
         let history=state_path(&src,&dst);
-        let state=match fs::read(&history){
+        let mut state=match fs::read(&history){
             Ok(bytes)=>match serde_json::from_slice::<SyncState>(&bytes){Ok(value)=>value,Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR reading history: {error}"));return summary;}},
             Err(error) if error.kind()==io::ErrorKind::NotFound=>SyncState::default(),
             Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR reading history: {error}"));return summary;}
         };
+        #[cfg(windows)]
+        if let Err(error)=normalize_windows_state_keys(&mut state){
+            summary.errors+=1;
+            log(log_file,&mut summary,format!("PREVIEW ERROR normalizing Windows two-way history: {error}"));
+            return summary;
+        }
         let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions,true);
         let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions,true);
         let mut keys:BTreeSet<String>=source_files.keys().chain(destination_files.keys()).cloned().collect();keys.extend(state.files.keys().cloned());
@@ -1424,6 +1503,7 @@ mod tests{
             entry:BackupEntry{id:"sample".into(),original_path:"unused".into(),created_at:"now".into(),size:11},
             backup_file:"sample.bak".into(),
             sha256:hex::encode(hash_file(&backup).unwrap()),
+            run_id:None,
         };
         assert!(validate_backup_file(&stored,&backup,true).is_ok());
         fs::write(&backup,b"evil  bytes").unwrap();
@@ -1450,16 +1530,103 @@ mod tests{
                     size:format!("backup {index}").len() as u64
                 },
                 backup_file,
-                sha256:String::new()
+                sha256:String::new(),
+                run_id:None
             };
             fs::write(root.join(format!("{id}.json")),serde_json::to_vec(&stored).unwrap()).unwrap();
         }
-        prune_backup_store(&root);
+        prune_backup_store(&root,None);
         let count=fs::read_dir(&root).unwrap().filter_map(Result::ok)
             .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json")).count();
         assert_eq!(count,MAX_BACKUP_ENTRIES);
         assert!(!root.join("0000.json").exists());
         assert!(root.join(format!("{:04}.json",MAX_BACKUP_ENTRIES+4)).exists());
+    }
+
+    #[test]fn backup_retention_preserves_all_versions_from_the_latest_sync_batch(){
+        let t=Temp::new();
+        let root=t.0.join("backups");
+        let files=t.0.join("destinations");
+        fs::create_dir_all(&files).unwrap();
+
+        let first_run=BackupRunGuard::enter();
+        for index in 0..(MAX_BACKUP_ENTRIES+50){
+            let destination=files.join(format!("file-{index:03}.txt"));
+            fs::write(&destination,format!("old version {index}")).unwrap();
+            backup_existing_file_in(&destination,&root).unwrap();
+        }
+        let first_run_id=first_run.run_id.clone();
+        drop(first_run);
+
+        let count_manifests=|path:&Path|{
+            fs::read_dir(path).unwrap().filter_map(Result::ok)
+                .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json")).count()
+        };
+        assert_eq!(count_manifests(&root),MAX_BACKUP_ENTRIES+50,
+            "no backup may be pruned while one sync run is still creating versions");
+        prune_backup_store(&root,Some(&first_run_id));
+        assert_eq!(count_manifests(&root),MAX_BACKUP_ENTRIES+50,
+            "the complete latest sync batch remains restorable even when it exceeds the normal cap");
+
+        prune_backup_store(&root,Some("a-later-run-with-no-backups"));
+        assert_eq!(count_manifests(&root),MAX_BACKUP_ENTRIES+50,
+            "a no-op run must not prune the latest backup-producing batch");
+
+        let later_run=BackupRunGuard::enter();
+        let destination=files.join("new-run-file.txt");
+        fs::write(&destination,b"previous contents").unwrap();
+        backup_existing_file_in(&destination,&root).unwrap();
+        let later_run_id=later_run.run_id.clone();
+        drop(later_run);
+        prune_backup_store(&root,Some(&later_run_id));
+
+        assert_eq!(count_manifests(&root),MAX_BACKUP_ENTRIES,
+            "the new batch is protected while older batches are brought back under the configured cap");
+        let latest=fs::read_dir(&root).unwrap().filter_map(Result::ok)
+            .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json"))
+            .filter_map(|entry|fs::read(entry.path()).ok())
+            .filter_map(|bytes|serde_json::from_slice::<StoredBackup>(&bytes).ok())
+            .filter(|stored|stored.run_id.as_deref()==Some(later_run_id.as_str()))
+            .count();
+        assert_eq!(latest,1,"the current run's backup must never be pruned");
+    }
+
+    #[test]fn backup_dedupe_moves_a_reused_version_into_the_current_run(){
+        let t=Temp::new();
+        let root=t.0.join("backups");
+        let destination=t.0.join("destination.txt");
+        fs::write(&destination,b"same original contents").unwrap();
+
+        let first=BackupRunGuard::enter();
+        backup_existing_file_in(&destination,&root).unwrap();
+        let first_id=first.run_id.clone();
+        drop(first);
+
+        let second=BackupRunGuard::enter();
+        backup_existing_file_in(&destination,&root).unwrap();
+        let second_id=second.run_id.clone();
+        drop(second);
+
+        let manifests=fs::read_dir(&root).unwrap().filter_map(Result::ok)
+            .filter(|entry|entry.path().extension().and_then(|value|value.to_str())==Some("json")).collect::<Vec<_>>();
+        assert_eq!(manifests.len(),1);
+        let stored=serde_json::from_slice::<StoredBackup>(&fs::read(manifests[0].path()).unwrap()).unwrap();
+        assert_ne!(first_id,second_id);
+        assert_eq!(stored.run_id.as_deref(),Some(second_id.as_str()));
+    }
+
+    #[test]fn backup_storage_failure_keeps_the_old_destination_untouched(){
+        let t=Temp::new();
+        let source=t.0.join("source.txt");
+        let destination=t.0.join("destination.txt");
+        let backup_root=t.0.join("not-a-directory");
+        fs::write(&source,b"new source bytes").unwrap();
+        fs::write(&destination,b"old destination bytes").unwrap();
+        fs::write(&backup_root,b"blocks backup-directory creation").unwrap();
+
+        let result=copy_with_resume_options_using_backup_root(&source,&destination,0,true,&backup_root);
+        assert!(result.is_err(),"a failed backup must abort the replace operation");
+        assert_eq!(fs::read(&destination).unwrap(),b"old destination bytes");
     }
 
     #[test]fn backup_retries_reuse_the_same_verified_backup(){
@@ -1553,6 +1720,34 @@ mod tests{
         assert_eq!(visible.errors,1);
         assert!(!a.join("audit.log").exists(),"the source deletion must not be undone by a lost baseline");
         assert_eq!(fs::read(b.join("audit.log")).unwrap(),b"shared baseline");
+    }
+
+    #[cfg(windows)]
+    #[test]fn two_way_preview_normalizes_legacy_case_mismatched_history_like_real_sync(){
+        let t=Temp::new();
+        let source=t.0.join("source");
+        let destination=t.0.join("destination");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("report.txt"),b"current source copy").unwrap();
+
+        let source_path=fs::canonicalize(&source).unwrap();
+        let destination_path=canonicalize_with_missing_tail(&destination).unwrap();
+        let history=state_path(&source_path,&destination_path);
+        fs::create_dir_all(history.parent().unwrap()).unwrap();
+        let mut legacy=SyncState::default();
+        legacy.files.insert("Report.txt".into(),"legacy-sha256-baseline".into());
+        save_sync_state(&history,&legacy).unwrap();
+
+        let config=two_way_cfg(&source,&destination);
+        let preview=preview_sync(&config,&t.0.join("log"));
+        let actual=run_sync(&config,&t.0.join("log"));
+
+        assert_eq!(preview.planned,0);
+        assert_eq!(preview.protected,1);
+        assert_eq!(preview.conflicts,1);
+        assert_eq!(actual.copied,0);
+        assert_eq!(actual.protected,1);
+        assert_eq!(actual.conflicts,1);
     }
 
     #[cfg(windows)]
