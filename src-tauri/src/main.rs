@@ -41,9 +41,11 @@ fn ensure_auto_sync_stopped(running:&AtomicBool)->Result<(),String>{
 async fn manual_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
     let sync_gate=Arc::clone(&state.sync_gate);
     let latest_config=Arc::clone(&state.latest_config);
+    let auto_running=Arc::clone(&state.auto_running);
     tauri::async_runtime::spawn_blocking(move || {
         validate(&config)?;
         let _guard=sync_gate.try_lock().map_err(|_|"A sync operation is already running.".to_string())?;
+        ensure_auto_sync_stopped(&auto_running)?;
         {
             let mut latest=latest_config.lock().map_err(|e|e.to_string())?;
             *latest=Some(config.clone());
@@ -59,6 +61,7 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
     let _control = state.auto_control.lock().map_err(|e| e.to_string())?;
     ensure_auto_sync_stopped(&state.auto_running)?;
     validate(&config)?;
+    let sync_guard=state.sync_gate.try_lock().map_err(|_|"Wait for the active sync to finish before starting auto-sync.".to_string())?;
     {
         let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
         *latest = Some(config.clone());
@@ -71,6 +74,7 @@ fn start_auto_sync(app: tauri::AppHandle, state: State<'_, AppState>, config: Sy
     let generation = Arc::clone(&state.auto_generation);
     let worker_generation = generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
     let latest_config = Arc::clone(&state.latest_config);
+    drop(sync_guard);
     let sync_gate = Arc::clone(&state.sync_gate);
     thread::spawn(move || {
         while auto_worker_active(&running, &generation, worker_generation) {
@@ -116,6 +120,7 @@ fn stop_auto_sync(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command]
 fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
     let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    let _sync=state.sync_gate.try_lock().map_err(|_|"Wait for the current sync to finish before saving settings.".to_string())?;
     ensure_auto_sync_stopped(&state.auto_running)?;
     validate_options(&config)?;
     persist_config(&config)?;
@@ -127,6 +132,7 @@ fn save_config(config: SyncConfig, state: State<'_, AppState>) -> Result<(), Str
 #[tauri::command]
 fn load_config(state: State<'_, AppState>) -> Result<Option<SyncConfig>, String> {
     let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    let _sync=state.sync_gate.try_lock().map_err(|_|"Wait for the current sync to finish before loading settings.".to_string())?;
     ensure_auto_sync_stopped(&state.auto_running)?;
     let config = read_config()?;
     let mut latest = state.latest_config.lock().map_err(|e| e.to_string())?;
@@ -138,9 +144,11 @@ fn load_config(state: State<'_, AppState>) -> Result<Option<SyncConfig>, String>
 #[tauri::command]
 async fn preview_sync(config: SyncConfig, state: State<'_, AppState>) -> Result<SyncSummary, String> {
     let sync_gate=Arc::clone(&state.sync_gate);
+    let auto_running=Arc::clone(&state.auto_running);
     tauri::async_runtime::spawn_blocking(move || {
         validate(&config)?;
         let _guard=sync_gate.try_lock().map_err(|_|"A sync operation is already running.".to_string())?;
+        ensure_auto_sync_stopped(&auto_running)?;
         Ok(build_preview(&config,&log_path()))
     }).await.map_err(|error|format!("Sync preview worker failed: {error}"))?
 }
@@ -151,6 +159,7 @@ fn list_profiles() -> Result<Vec<String>, String> { read_profiles() }
 #[tauri::command]
 fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) -> Result<(), String> {
     let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    let _sync=state.sync_gate.try_lock().map_err(|_|"Wait for the current sync to finish before saving a profile.".to_string())?;
     ensure_auto_sync_stopped(&state.auto_running)?;
     validate_options(&config)?;
     persist_profile(&name, &config)?;
@@ -162,6 +171,7 @@ fn save_profile(name: String, config: SyncConfig, state: State<'_, AppState>) ->
 #[tauri::command]
 fn load_profile(name: String, state: State<'_, AppState>) -> Result<SyncConfig, String> {
     let _control=state.auto_control.lock().map_err(|e|e.to_string())?;
+    let _sync=state.sync_gate.try_lock().map_err(|_|"Wait for the current sync to finish before loading a profile.".to_string())?;
     ensure_auto_sync_stopped(&state.auto_running)?;
     let config = read_profile(&name)?;
     validate_options(&config)?;
@@ -179,8 +189,10 @@ fn list_backups() -> Result<Vec<BackupEntry>, String> { read_backups() }
 #[tauri::command]
 async fn restore_backup(id: String, state: State<'_, AppState>) -> Result<String, String> {
     let sync_gate=Arc::clone(&state.sync_gate);
+    let auto_running=Arc::clone(&state.auto_running);
     tauri::async_runtime::spawn_blocking(move || {
         let _guard=sync_gate.try_lock().map_err(|_|"Cannot restore a backup while sync is active.".to_string())?;
+        ensure_auto_sync_stopped(&auto_running)?;
         restore_saved_backup(&id)
     }).await.map_err(|error|format!("Backup restore worker failed: {error}"))?
 }
