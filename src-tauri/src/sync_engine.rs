@@ -919,7 +919,7 @@ fn copy_with_resume_options(src:&Path,dst:&Path,bandwidth_kbps:u64,backup_enable
     Ok(())
 }
 
-fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String])->(BTreeMap<String,PathBuf>,bool){
+fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String],case_insensitive:bool)->(BTreeMap<String,PathBuf>,bool){
     let mut files=BTreeMap::new();
     let mut complete=true;
     for item in WalkDir::new(root).follow_links(false){
@@ -950,7 +950,7 @@ fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[Stri
             };
             let raw_key=key.replace('\\',"/");
             #[cfg(windows)]
-            let normalized_key=raw_key.to_lowercase();
+            let normalized_key=if case_insensitive{raw_key.to_lowercase()}else{raw_key};
             #[cfg(not(windows))]
             let normalized_key=raw_key;
             if let Some(existing)=files.get(&normalized_key){
@@ -968,7 +968,7 @@ fn collect_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[Stri
 }
 
 
-fn collect_preview_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String])->(BTreeMap<String,PathBuf>,bool){
+fn collect_preview_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rules:&[String],case_insensitive:bool)->(BTreeMap<String,PathBuf>,bool){
     match fs::symlink_metadata(root){
         Err(error) if error.kind()==io::ErrorKind::NotFound=>(BTreeMap::new(),true),
         Err(error)=>{
@@ -976,7 +976,7 @@ fn collect_preview_files(root:&Path,log_file:&Path,summary:&mut SyncSummary,rule
             summary.errors+=1;
             (BTreeMap::new(),false)
         }
-        Ok(_)=>collect_files(root,log_file,summary,rules)
+        Ok(_)=>collect_files(root,log_file,summary,rules,case_insensitive)
     }
 }
 
@@ -1096,8 +1096,8 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config
         return summary;
     }
 
-    let (source_files,source_complete)=collect_files(src,log_file,&mut summary,&config.exclusions);
-    let (destination_files,destination_complete)=collect_files(dst,log_file,&mut summary,&config.exclusions);
+    let (source_files,source_complete)=collect_files(src,log_file,&mut summary,&config.exclusions,true);
+    let (destination_files,destination_complete)=collect_files(dst,log_file,&mut summary,&config.exclusions,true);
     if !source_complete||!destination_complete{
         log(log_file,&mut summary,"Two-way scan aborted because one or both folder scans were incomplete. Sync history was not changed.");
         return summary;
@@ -1163,7 +1163,8 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config
                     log(log_file,&mut summary,format!("PROTECTED (destination file missing): {key}; possible deletion detected. The remaining copy was preserved."));
                     summary.protected+=1;summary.conflicts+=1;summary.errors+=1;
                 }else{
-                    match copy_and_verify(source_path,dst,&key,config){
+                    let source_relative=source_path.strip_prefix(src).unwrap_or(Path::new(&key)).to_string_lossy().replace('\\',"/");
+                    match copy_and_verify(source_path,dst,&source_relative,config){
                         Ok(new_hash)=>{state.files.insert(key.clone(),new_hash);log(log_file,&mut summary,format!("SYNCED new source file -> destination: {key}"));summary.copied+=1;}
                         Err(error)=>{log(log_file,&mut summary,format!("ERROR COPY source -> destination {key}: {error}"));summary.errors+=1;}
                     }
@@ -1174,7 +1175,8 @@ fn run_two_way(src:&Path,dst:&Path,log_file:&Path,mut summary:SyncSummary,config
                     log(log_file,&mut summary,format!("PROTECTED (source file missing): {key}; possible deletion detected. The remaining copy was preserved."));
                     summary.protected+=1;summary.conflicts+=1;summary.errors+=1;
                 }else{
-                    match copy_and_verify(destination_path,src,&key,config){
+                    let destination_relative=destination_path.strip_prefix(dst).unwrap_or(Path::new(&key)).to_string_lossy().replace('\\',"/");
+                    match copy_and_verify(destination_path,src,&destination_relative,config){
                         Ok(new_hash)=>{state.files.insert(key.clone(),new_hash);log(log_file,&mut summary,format!("SYNCED new destination file -> source: {key}"));summary.copied+=1;}
                         Err(error)=>{log(log_file,&mut summary,format!("ERROR COPY destination -> source {key}: {error}"));summary.errors+=1;}
                     }
@@ -1244,8 +1246,8 @@ fn run_sync_inner(c:&SyncConfig,log_file:&Path)->SyncSummary{
     }
     if c.delete_protection{
         let mut scan_summary=SyncSummary::default();
-        let (destination_files,_)=collect_files(&dst,log_file,&mut scan_summary,&c.exclusions);
-        let (source_files,_)=collect_files(&src,log_file,&mut scan_summary,&c.exclusions);
+        let (destination_files,_)=collect_files(&dst,log_file,&mut scan_summary,&c.exclusions,false);
+        let (source_files,_)=collect_files(&src,log_file,&mut scan_summary,&c.exclusions,false);
         for key in destination_files.keys(){if !source_files.contains_key(key){
             s.protected+=1;log(log_file,&mut s,format!("PROTECTED destination-only file (not deleted): {key}"));
         }}
@@ -1258,8 +1260,8 @@ pub fn preview_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
     let mut summary=SyncSummary::default();
     let (src,dst)=match validate(c){Ok(value)=>value,Err(error)=>{log(log_file,&mut summary,format!("PREVIEW ERROR: {error}"));summary.errors+=1;return summary;}};
     if c.mode==SyncMode::OneWay{
-        let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions);
-        let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions);
+        let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions,false);
+        let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions,false);
         for (key,path) in &source_files{
             match needs_sync(path,&dst.join(Path::new(key)),c.use_sha256){
                 Ok(true)=>{summary.planned+=1;let action=if destination_files.contains_key(key){"UPDATE"}else{"ADD"};log(log_file,&mut summary,format!("PLAN {action}: {key}"));}
@@ -1276,8 +1278,8 @@ pub fn preview_sync(c:&SyncConfig,log_file:&Path)->SyncSummary{
             Err(error) if error.kind()==io::ErrorKind::NotFound=>SyncState::default(),
             Err(error)=>{summary.errors+=1;log(log_file,&mut summary,format!("PREVIEW ERROR reading history: {error}"));return summary;}
         };
-        let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions);
-        let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions);
+        let (source_files,source_complete)=collect_files(&src,log_file,&mut summary,&c.exclusions,true);
+        let (destination_files,destination_complete)=collect_preview_files(&dst,log_file,&mut summary,&c.exclusions,true);
         let mut keys:BTreeSet<String>=source_files.keys().chain(destination_files.keys()).cloned().collect();keys.extend(state.files.keys().cloned());
         for key in keys{
             match (source_files.get(&key),destination_files.get(&key),state.files.get(&key)){
