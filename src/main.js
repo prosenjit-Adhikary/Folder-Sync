@@ -145,6 +145,9 @@ function buttons() {
     const element = $(id);
     if (element) element.disabled = configLocked;
   }
+  $("restoreBackup").title = configLocked
+    ? "Stop auto-sync or wait for the current scan before restoring a saved version."
+    : "Restore a saved file version. One-way sync may later replace a destination restore with the source copy.";
 }
 function summary(result, label) {
   $("copied").textContent = result.copied || 0;
@@ -487,9 +490,15 @@ async function init() {
   catch (error) { $("backgroundStatus").textContent = "Saved picture unavailable"; log(["THEME WARN: " + error]); }
   try { await refreshUninstallPasswordStatus(); }
   catch (error) { $("uninstallStatus").textContent = "Password status unavailable"; log(["UNINSTALL PASSWORD WARN: " + error]); }
-  await listen("sync-start", () => status("Syncing files...", "transferring"));
+  await listen("sync-start", () => {
+    syncing = true;
+    buttons();
+    status("Syncing files...", "transferring");
+  });
   await listen("sync-update", async event => {
-    summary(event.payload, "Automatic sync");
+    summary(event.payload, "Background sync");
+    syncing = false;
+    buttons();
     try { await loadBackups(""); } catch (_) {}
   });
   await listen("sync-log", event => log([event.payload]));
